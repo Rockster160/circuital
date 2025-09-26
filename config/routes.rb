@@ -8,8 +8,9 @@ Rails.application.routes.draw do
 
   resources :blogs
 
-  get :map, to: "maps#show"
-  resources :coord_points
+  resources :coord_maps, path: :map do
+    resources :coord_points
+  end
 
   resources :lists do
     post :items, to: "lists#add_item"

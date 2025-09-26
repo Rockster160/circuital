@@ -4,7 +4,7 @@
 
 <%#= modal_btn("Hi", :new_point, class: :btn) %>
 <%= render_modal :new_point do %>
-  <%= form_with(model: CoordPoint.new, local: true) do |f| %>
+  <%= form_with(model: [@map, @map.coord_points.new], local: true) do |f| %>
     <%= hidden_field_tag :id, nil %>
     <%= hidden_field_tag :connect_from_id, nil %>
 

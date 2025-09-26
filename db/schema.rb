@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2025_01_18_061833) do
+ActiveRecord::Schema[8.0].define(version: 2025_09_10_162229) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -28,6 +28,14 @@ ActiveRecord::Schema[8.0].define(version: 2025_01_18_061833) do
     t.index ["line_to_id"], name: "index_coord_lines_on_line_to_id"
   end
 
+  create_table "coord_maps", force: :cascade do |t|
+    t.text "name"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.text "friendly_url"
+    t.index ["friendly_url"], name: "index_coord_maps_on_friendly_url", unique: true
+  end
+
   create_table "coord_points", force: :cascade do |t|
     t.float "x"
     t.float "y"
@@ -36,6 +44,8 @@ ActiveRecord::Schema[8.0].define(version: 2025_01_18_061833) do
     t.datetime "updated_at", null: false
     t.text "color"
     t.integer "shape", default: 0
+    t.bigint "coord_map_id"
+    t.index ["coord_map_id"], name: "index_coord_points_on_coord_map_id"
   end
 
   create_table "list_items", force: :cascade do |t|
@@ -56,4 +66,5 @@ ActiveRecord::Schema[8.0].define(version: 2025_01_18_061833) do
 
   add_foreign_key "coord_lines", "coord_points", column: "line_from_id"
   add_foreign_key "coord_lines", "coord_points", column: "line_to_id"
+  add_foreign_key "coord_points", "coord_maps"
 end

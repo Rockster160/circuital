@@ -2,7 +2,7 @@ class CoordPointsController < ApplicationController
   skip_before_action :verify_authenticity_token
 
   def create
-    @point = point_id ? CoordPoint.find(point_id) : CoordPoint.new
+    @point = point_id ? map.coord_points.find(point_id) : map.coord_points.new
 
     @point.update!(point_params)
 
@@ -10,7 +10,7 @@ class CoordPointsController < ApplicationController
   end
 
   def update
-    @point = CoordPoint.find(point_id)
+    @point = map.coord_points.find(point_id)
 
     @point.update!(point_params)
 
@@ -18,7 +18,7 @@ class CoordPointsController < ApplicationController
   end
 
   def destroy
-    @point = CoordPoint.find(point_id)
+    @point = map.coord_points.find(point_id)
 
     @point.destroy!
 
@@ -27,12 +27,16 @@ class CoordPointsController < ApplicationController
 
   private
 
+  def map
+    @map ||= CoordMap.find_by!(friendly_url: params[:coord_map_id])
+  end
+
   def point_id
     params[:id].presence
   end
 
   def serialize
-    MapChannel.broadcast
+    MapChannel.broadcast(map.friendly_url)
 
     render json: {}
   end

@@ -1,5 +1,5 @@
 import Modal from "components/modal";
-import Map from "pages/maps/map";
+import Map from "pages/coord_maps/map";
 import fetchJson from "components/fetchJson";
 
 export default class Point {
@@ -113,7 +113,7 @@ export default class Point {
       const py = point.clientY()
       point.draw()
 
-      map.ctx.fillStyle = "white"
+      map.ctx.fillStyle = "grey"
       map.ctx.font = "10px Arial"
       map.ctx.textAlign = "left";
       map.ctx.fillText(`(${point.x},${point.y})`, 5 + px, 10 + py)

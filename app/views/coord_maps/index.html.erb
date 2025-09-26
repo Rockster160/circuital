@@ -1,0 +1,9 @@
+<div class="container">
+  <%= link_to "Create New Map", new_coord_map_path, class: :btn %>
+
+  <% @maps.each do |map| %>
+    <%= link_to coord_map_path(map), class: "item-card" do %>
+      <div class="item-title"><%= map.name %></div>
+    <% end %>
+  <% end %>
+</div>

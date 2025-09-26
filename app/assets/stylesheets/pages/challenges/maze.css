@@ -52,8 +52,8 @@ html:has(body[data-controller=challenges][data-action=maze]) {
 
       /* Generating Maze */
       &,          &:before,          &:after          { background-color: #303030; }
-      &.walked,   &.walked:before,   &.walked:after   { background-color: #0160FF; }
-      &.locked,   &.locked:before,   &.locked:after   { background-color: blue; }
+      /* &.walked,   &.walked:before,   &.walked:after   { background-color: #0160FF; } */
+      /* &.locked,   &.locked:before,   &.locked:after   { background-color: blue; } */
       &.walking,  &.walking:before,  &.walking:after  { background-color: darkgrey; }
       &.walker,   &.walker:before,   &.walker:after   { background-color: orange; }
       &.first,    &.first:before,    &.first:after    { background-color: green; }
@@ -62,7 +62,7 @@ html:has(body[data-controller=challenges][data-action=maze]) {
       &.finish,   &.finish:before,   &.finish:after   { background-color: lime; }
       &.recount,  &.recount:before,  &.recount:after  { color: red; font-weight: bold; }
       &.solver,   &.solver:before,   &.solver:after   { background-color: darkgrey; }
-      &.path,     &.path:before,     &.path:after     { background-color: #0160FF; }
+      /* &.path,     &.path:before,     &.path:after     { background-color: #0160FF; } */
 
       .cell-content {
         position: absolute;
@@ -77,10 +77,11 @@ html:has(body[data-controller=challenges][data-action=maze]) {
 
     /* Playable maze */
     &.clean .cell.walked {
-      &, &:before, &:after { background-color: grey; }
-      &.solver, &.solver:before, &.solver:after { background-color: darkgrey; }
-      &.path, &.path:before, &.path:after { background-color: #206020; }
-      &.first, &.first:before, &.first:after { background-color: green; }
+      &, &:before, &:after { background-color: red; }
+      &.explored, &.explored:before, &.explored:after { background-color: grey; }
+      /* &.solver, &.solver:before, &.solver:after { background-color: darkgrey; } */
+      /* &.path, &.path:before, &.path:after { background-color: #206020; } */
+      &.first, &.first:before, &.first:after { background-color: white; }
       &.finish, &.finish:before, &.finish:after { background-color: limegreen; }
       &.key, &.key:before, &.key:after { background-color: gold; }
       &.door, &.door:before, &.door:after { background-color: brown; }

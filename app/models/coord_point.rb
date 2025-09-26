@@ -2,20 +2,30 @@
 #
 # Table name: coord_points
 #
-#  id         :bigint           not null, primary key
-#  color      :text
-#  name       :text
-#  shape      :integer          default("circle")
-#  x          :float
-#  y          :float
-#  created_at :datetime         not null
-#  updated_at :datetime         not null
+#  id           :bigint           not null, primary key
+#  color        :text
+#  name         :text
+#  shape        :integer          default("circle")
+#  x            :float
+#  y            :float
+#  created_at   :datetime         not null
+#  updated_at   :datetime         not null
+#  coord_map_id :bigint
+#
+# Indexes
+#
+#  index_coord_points_on_coord_map_id  (coord_map_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (coord_map_id => coord_maps.id)
 #
 
 class CoordPoint < ApplicationRecord
   attr_accessor :after_create_attrs
   def after_create_attrs = @after_create_attrs ||= {}
 
+  belongs_to :coord_map
   # Lines
   has_many :lines_from, class_name: "CoordLine", foreign_key: :line_from_id, dependent: :destroy
   has_many :lines_to, class_name: "CoordLine", foreign_key: :line_to_id, dependent: :destroy

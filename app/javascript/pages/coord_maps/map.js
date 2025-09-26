@@ -1,5 +1,5 @@
-import Point from "pages/maps/point";
-import { addMapListeners } from "pages/maps/mouse_interactions"
+import Point from "pages/coord_maps/point";
+import { addMapListeners } from "pages/coord_maps/mouse_interactions"
 export default class Map {
   static #instance = null
   static get instance() { return Map.#instance }
@@ -36,15 +36,15 @@ export default class Map {
     let minX = null, minY = null, maxX = null, maxY = null
     points.forEach(point => {
       minX = Math.min(point.x, minX === null ? point.x : minX)
-      minY = Math.min(-point.y, minY === null ? point.y : minY)
+      minY = Math.min(-point.y, minY === null ? -point.y : minY)
       maxX = Math.max(point.x, maxX === null ? point.x : maxX)
-      maxY = Math.max(-point.y, maxY === null ? point.y : maxY)
+      maxY = Math.max(-point.y, maxY === null ? -point.y : maxY)
     })
     const zoomOffset = 0.1
-    ;[minX, minY] = [minX, minY].map(val => val - val * -zoomOffset)
-    ;[maxX, maxY] = [maxX, maxY].map(val => val + val * zoomOffset)
+    ;[minX, minY] = [minX, minY].map(val => val - (val * -zoomOffset))
+    ;[maxX, maxY] = [maxX, maxY].map(val => val + (val * zoomOffset))
 
-    let zoom = Math.max(zoomOffset, Math.min(map.width / (maxX - minX), map.height / (maxY - minY))) || zoomOffset
+    let zoom = Math.min(map.width / (maxX - minX), map.height / (maxY - minY)) || zoomOffset
     if (!isFinite(map.zoom)) { map.zoom = 2 }
 
     this.recenter((maxX + minX)/2, (maxY + minY)/2, zoom)
@@ -152,7 +152,7 @@ export default class Map {
       }
     }
 
-    this.ctx.strokeStyle = "white";
+    this.ctx.strokeStyle = "darkgrey";
     this.ctx.lineWidth = 3;
     hAxis(0)
     vAxis(0)

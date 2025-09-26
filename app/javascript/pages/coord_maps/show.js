@@ -1,7 +1,7 @@
 import fullCanvasTick from "components/fullCanvasTick";
 import Modal from "components/modal";
-import Point from "pages/maps/point";
-import Map from "pages/maps/map";
+import Point from "pages/coord_maps/point";
+import Map from "pages/coord_maps/map";
 import fetchJson from "components/fetchJson";
 import Keyboard from "components/keyboard"
 
@@ -16,7 +16,7 @@ fullCanvasTick("coord-map", {
     map.drawGrid()
     Point.draw(map)
 
-    map.ctx.fillStyle = "white"
+    map.ctx.fillStyle = "grey"
     map.ctx.font = "10px Arial"
     map.ctx.fillText("(0,0)", 5 + map.fx(0), 10 + map.fy(0))
 

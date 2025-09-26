@@ -1,5 +1,5 @@
-import Point from "pages/maps/point";
-import Mouse from "pages/maps/mouse";
+import Point from "pages/coord_maps/point";
+import Mouse from "pages/coord_maps/mouse";
 
 let map = null
 let mouse = null
