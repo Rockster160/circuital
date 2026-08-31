@@ -7,7 +7,7 @@
 #  name         :text
 #  shape        :integer          default("circle")
 #  x            :float
-#  y            :float
+#  z            :float
 #  created_at   :datetime         not null
 #  updated_at   :datetime         not null
 #  coord_map_id :bigint
@@ -33,7 +33,7 @@ class CoordPoint < ApplicationRecord
   has_many :line_tos, through: :lines_from, source: :line_to
   has_many :line_froms, through: :lines_to, source: :line_from
 
-  validates :x, :y, :color, :shape, presence: true
+  validates :x, :z, :color, :shape, presence: true
 
   after_create { |point| point.update!(after_create_attrs) if after_create_attrs.present? }
 
@@ -60,5 +60,12 @@ class CoordPoint < ApplicationRecord
     return after_create_attrs[:connect_from_id] = new_id unless persisted?
 
     lines_to.create(line_from_id: new_id)
+  end
+
+  # Undoes connect_to_id
+  def disconnect_to_id=(old_id)
+    return unless old_id.present?
+
+    lines_from.where(line_to_id: old_id).destroy_all
   end
 end

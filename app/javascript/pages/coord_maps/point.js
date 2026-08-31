@@ -1,13 +1,14 @@
 import Modal from "components/modal";
 import Map from "pages/coord_maps/map";
+import History from "pages/coord_maps/history";
 import fetchJson from "components/fetchJson";
 
 export default class Point {
   static points = [];
-  constructor({ id, x, y, color, name, width, shape, line_to_ids }) {
+  constructor({ id, x, z, color, name, width, shape, line_to_ids }) {
     this.id = id;
     this.x = x;
-    this.y = y;
+    this.z = z;
     this.color = color || "#0160FF";
     this.name = name || "";
     this.map = Map.instance;
@@ -28,10 +29,10 @@ export default class Point {
     return this.points.find((point) => point.id === Number(id));
   }
 
-  static at(x, y) {
+  static at(x, z) {
     return this.points.find((point) => {
-      const { x1, x2, y1, y2 } = point.outerBounds();
-      if (x >= x1 && x <= x2 && y >= y1 && y <= y2) {
+      const { x1, x2, z1, z2 } = point.outerBounds();
+      if (x >= x1 && x <= x2 && z >= z1 && z <= z2) {
         // return point.isAt(x, y)
         // Map.instance.isPointInPath(point.path(), x, y)
         // Check for actual collision
@@ -56,7 +57,7 @@ export default class Point {
     return point;
   }
 
-  static form({ id, x, y, name, color, shape, connect_from_id, form = true }) {
+  static form({ id, x, z, name, color, shape, connect_from_id, form = true }) {
     if (id) {
       document.querySelector("input#id").value = id;
       document.querySelector(".delete-coord").classList.remove("hidden");
@@ -65,7 +66,7 @@ export default class Point {
       document.querySelector(".delete-coord").classList.add("hidden");
     }
     document.querySelector("input#x").value = Math.round(x);
-    document.querySelector("input#y").value = Math.round(y);
+    document.querySelector("input#z").value = Math.round(z);
     document.querySelector("input#color").value = color || "#0160FF";
     document.querySelector("input#name").value = name || "";
     document.querySelector("select#shape").value = shape || "circle";
@@ -81,6 +82,30 @@ export default class Point {
     }
   }
 
+  static endpoint(id) {
+    const action = document.querySelector(".modal form").action;
+    return id ? `${action}/${id}` : action;
+  }
+
+  static patch(id, attrs) {
+    return fetchJson(Point.endpoint(id), {
+      method: "PATCH",
+      body: attrs,
+    }).catch((error) => console.error("[ERROR] Failed to update:", error));
+  }
+
+  static post(attrs) {
+    return fetchJson(Point.endpoint(), { method: "POST", body: attrs }).catch(
+      (error) => console.error("[ERROR] Failed to create:", error),
+    );
+  }
+
+  static remove(id) {
+    return fetchJson(Point.endpoint(id), { method: "DELETE" }).catch((error) =>
+      console.error("[ERROR] Failed to destroy:", error),
+    );
+  }
+
   static setPoints(points) {
     const map = Map.instance;
     const restore_point = !!map?.mouse?.point;
@@ -90,15 +115,17 @@ export default class Point {
     Point.points = [];
     points.forEach((point_data) => Point.add(point_data));
 
+    // A create only becomes undoable now, once the server has assigned an id
+    const added = Point.points.find((point) => !old_ids.includes(point.id));
+    History.resolveCreate(added, (point) => Point.remove(point.id));
+
     if (!restore_point) {
       return;
     }
     if (restore_existing_id) {
       map.mouse.point = Point.find(restore_existing_id);
     } else {
-      map.mouse.point = Point.points.find(
-        (point) => !old_ids.includes(point.id),
-      );
+      map.mouse.point = added;
     }
   }
 
@@ -113,9 +140,9 @@ export default class Point {
         map.ctx.lineWidth = 3;
         map.drawLine(
           map.fx(point.x),
-          map.fy(-point.y),
+          map.fz(point.z),
           map.fx(otherPoint.x),
-          map.fy(-otherPoint.y),
+          map.fz(otherPoint.z),
         );
       });
     });
@@ -128,7 +155,7 @@ export default class Point {
       map.ctx.fillStyle = "grey";
       map.ctx.font = "10px Arial";
       map.ctx.textAlign = "left";
-      map.ctx.fillText(`(${point.x},${point.y})`, 5 + px, 10 + py);
+      map.ctx.fillText(`(${point.x},${point.z})`, 5 + px, 10 + py);
       map.ctx.fillText(point.name, 5 + px, 20 + py);
     });
   }
@@ -142,35 +169,32 @@ export default class Point {
     return json;
   }
 
+  // The subset of a point the server persists - toJson also carries
+  // client-only fields like width, which the controller would reject.
+  attrs() {
+    return {
+      x: this.x,
+      z: this.z,
+      name: this.name,
+      color: this.color,
+      shape: this.shape,
+    };
+  }
+
   save(json) {
-    json = json || this.toJson();
-    const form = document.querySelector(".modal form");
-    fetchJson(form.action + `/${this.id}`, { method: "PATCH", body: json })
-      .then((data) => {
-        // console.log("Created:", data);
-      })
-      .catch((error) => {
-        console.error("[ERROR] Failed to update:", error);
-      });
+    return Point.patch(this.id, json || this.toJson());
   }
 
   destroy() {
-    const form = document.querySelector(".modal form");
-    fetchJson(form.action + `/${this.id}`, { method: "DELETE" })
-      .then((data) => {
-        // console.log("Destroyed:", data);
-      })
-      .catch((error) => {
-        console.error("[ERROR] Failed to destroy:", error);
-      });
+    return Point.remove(this.id);
   }
 
   clientX() {
     return this.map.fx(this.x);
   }
   clientY() {
-    return this.map.fy(-this.y);
-  } // negative y?
+    return this.map.fz(this.z);
+  }
 
   widthFx() {
     return this.width * this.map.invZoom;
@@ -184,8 +208,8 @@ export default class Point {
     return {
       x1: this.x - width,
       x2: this.x + width,
-      y1: this.y - height,
-      y2: this.y + height,
+      z1: this.z - height,
+      z2: this.z + height,
     };
   }
 

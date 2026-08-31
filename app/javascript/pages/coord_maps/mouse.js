@@ -4,7 +4,7 @@ export default class Mouse {
     this.clientY = evt.clientY;
 
     this.x = map.absX(evt.clientX);
-    this.y = -map.absY(evt.clientY);
+    this.z = map.absZ(evt.clientY);
 
     this.button = evt.button;
     this.point = null;

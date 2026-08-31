@@ -44,12 +44,13 @@ class CoordPointsController < ApplicationController
   def point_params
     params.permit(
       :x,
-      :y,
+      :z,
       :name,
       :color,
       :shape,
       :connect_to_id,
       :connect_from_id,
+      :disconnect_to_id,
     )
   end
 end

@@ -36,18 +36,19 @@ export default class Map {
       return this.recenter();
     }
     if (points.length === 1) {
-      return this.recenter(points[0].x, -points[0].y);
+      return this.recenter(points[0].x, points[0].z);
     }
 
+    // z runs the same way as screen y, so the northern edge is the minimum
     let minX = null,
       minY = null,
       maxX = null,
       maxY = null;
     points.forEach((point) => {
       minX = Math.min(point.x, minX === null ? point.x : minX);
-      minY = Math.min(-point.y, minY === null ? -point.y : minY);
+      minY = Math.min(point.z, minY === null ? point.z : minY);
       maxX = Math.max(point.x, maxX === null ? point.x : maxX);
-      maxY = Math.max(-point.y, maxY === null ? -point.y : maxY);
+      maxY = Math.max(point.z, maxY === null ? point.z : maxY);
     });
     const zoomOffset = 0.1;
     [minX, minY] = [minX, minY].map((val) => val - val * -zoomOffset);
@@ -91,6 +92,11 @@ export default class Map {
   absY(val) {
     return this.y + val * this.invZoom;
   }
+  // East is +x and north is -z (Minecraft convention), so drawing z straight
+  // onto screen y — which also grows downwards — puts north up the screen
+  absZ(val) {
+    return this.absY(val);
+  }
 
   // Convert coordinates on the map to "screen" coordinates
   fx(val) {
@@ -98,6 +104,9 @@ export default class Map {
   }
   fy(val) {
     return (val - this.y) * this.zoom;
+  }
+  fz(val) {
+    return this.fy(val);
   }
 
   viewport() {
@@ -200,7 +209,7 @@ export default class Map {
       this.ctx.lineWidth = 3;
       this.drawLine(
         this.fx(this.mouse.x),
-        this.fy(-this.mouse.y),
+        this.fz(this.mouse.z),
         this.hoverX,
         this.hoverY,
       );

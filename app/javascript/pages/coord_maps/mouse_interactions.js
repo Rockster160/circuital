@@ -1,5 +1,6 @@
 import Point from "pages/coord_maps/point";
 import Mouse from "pages/coord_maps/mouse";
+import History from "pages/coord_maps/history";
 
 let map = null;
 let mouse = null;
@@ -34,16 +35,19 @@ document.addEventListener("mousedown", (evt) => {
   mouse = new Mouse(evt, map);
   map.mouse = mouse;
 
-  const point = Point.at(mouse.x, mouse.y);
+  const point = Point.at(mouse.x, mouse.z);
   mouse.point = point; // Might be null
 
   if (!point) {
     return (map.dragging = mouse.left);
   }
 
+  // Remember where the point started so an accidental drag can be undone
+  mouse.origin = { id: point.id, x: point.x, z: point.z };
+
   // Set mouse coords so dragged line is centered on point
   mouse.x = point.x;
-  mouse.y = point.y;
+  mouse.z = point.z;
 });
 
 document.addEventListener("mouseup", (evt) => {
@@ -54,6 +58,13 @@ document.addEventListener("mouseup", (evt) => {
   if (mouse.left) {
     if (mouse.dragging) {
       if (mouse.point) {
+        const origin = mouse.origin;
+        if (origin && (origin.x !== mouse.point.x || origin.z !== mouse.point.z)) {
+          History.record({
+            label: `move ${mouse.point.name || "point"}`,
+            undo: () => Point.patch(origin.id, { x: origin.x, z: origin.z }),
+          });
+        }
         mouse.point.save();
       } else {
         // Released after dragging, but did not start on a point
@@ -66,12 +77,17 @@ document.addEventListener("mouseup", (evt) => {
     }
   } else if (mouse.right) {
     if (mouse.dragging) {
-      const [x, y] = [map.absX(evt.clientX), -map.absY(evt.clientY)];
+      const [x, z] = [map.absX(evt.clientX), map.absZ(evt.clientY)];
       if (mouse.point) {
         // Right mouse released after dragging a point
-        const nextPoint = Point.at(x, y);
+        const nextPoint = Point.at(x, z);
         if (nextPoint) {
           // Released ON a point
+          const from = mouse.point.id;
+          History.record({
+            label: "connect",
+            undo: () => Point.patch(from, { disconnect_to_id: nextPoint.id }),
+          });
           mouse.point.save({ connect_to_id: nextPoint.id });
         } else {
           // Released NOT on a point
@@ -79,7 +95,7 @@ document.addEventListener("mouseup", (evt) => {
             ...mouse.point.toJson(),
             id: null,
             x,
-            y,
+            z,
             name: null,
             connect_from_id: mouse.point.id,
           });
@@ -92,7 +108,7 @@ document.addEventListener("mouseup", (evt) => {
       }
     } else {
       // Regular right click
-      Point.new({ x: mouse.x, y: mouse.y });
+      Point.new({ x: mouse.x, z: mouse.z });
     }
   }
 
@@ -109,15 +125,15 @@ document.addEventListener("mousemove", (evt) => {
   if (mouse?.left && mouse.point) {
     // Dragging point to new location
     mouse.point.x = Math.round(map.absX(evt.clientX));
-    mouse.point.y = Math.round(-map.absY(evt.clientY));
+    mouse.point.z = Math.round(map.absZ(evt.clientY));
   }
   if (mouse?.right && !mouse.point) {
     // Create new default point and draw line to it
     mouse.point = Point.create({
       x: Math.round(mouse.x),
-      y: Math.round(mouse.y),
+      z: Math.round(mouse.z),
     });
     mouse.x = mouse.point.x;
-    mouse.y = mouse.point.y;
+    mouse.z = mouse.point.z;
   }
 });
