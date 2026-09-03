@@ -5,8 +5,11 @@
 #  id           :bigint           not null, primary key
 #  color        :text
 #  name         :text
+#  pinned       :boolean          default(FALSE), not null
 #  shape        :integer          default("circle")
+#  tags         :text             default([]), is an Array
 #  x            :float
+#  y            :float
 #  z            :float
 #  created_at   :datetime         not null
 #  updated_at   :datetime         not null
@@ -15,6 +18,7 @@
 # Indexes
 #
 #  index_coord_points_on_coord_map_id  (coord_map_id)
+#  index_coord_points_on_tags          (tags) USING gin
 #
 # Foreign Keys
 #
@@ -33,7 +37,9 @@ class CoordPoint < ApplicationRecord
   has_many :line_tos, through: :lines_from, source: :line_to
   has_many :line_froms, through: :lines_to, source: :line_from
 
-  validates :x, :z, :color, :shape, presence: true
+  validates :x, :color, :shape, presence: true
+  validate :vertical_coordinate_present
+
 
   after_create { |point| point.update!(after_create_attrs) if after_create_attrs.present? }
 
@@ -67,5 +73,31 @@ class CoordPoint < ApplicationRecord
     return unless old_id.present?
 
     lines_from.where(line_to_id: old_id).destroy_all
+  end
+
+  # Undoes connect_from_id
+  def disconnect_from_id=(old_id)
+    return unless old_id.present?
+
+    lines_to.where(line_from_id: old_id).destroy_all
+  end
+
+  def line_from_ids
+    line_froms.ids
+  end
+
+  # A point only needs the coordinates its map actually draws with
+  def vertical_coordinate_present
+    axis = coord_map&.vertical_axis || "z"
+    return if public_send(axis).present?
+
+    errors.add(axis, "can't be blank")
+  end
+
+  # Tags arrive from the form as a single comma separated string
+  def tags=(value)
+    value = value.split(",") if value.is_a?(String)
+
+    super(Array(value).map { |tag| tag.to_s.strip.downcase }.reject(&:blank?).uniq)
   end
 end

@@ -1,5 +1,6 @@
 import consumer from "channels/consumer"
 import Point from "pages/coord_maps/point";
+import Shape from "pages/coord_maps/shape";
 import Map from "pages/coord_maps/map";
 
 let centered = false
@@ -16,8 +17,13 @@ consumer.subscriptions.create({ channel: "MapChannel", coord_map_id: coord_map_i
   },
   received(data) {
     Point.setPoints(data.points)
+    Shape.setShapes(data.shapes)
     if (!centered) {
-      Map.constrain()
+      // Come back to wherever you left the map, and only fall back to fitting
+      // everything on screen the first time you open it.
+      if (!Map.instance.restoreView()) {
+        Map.constrain()
+      }
       centered = true
     }
   }

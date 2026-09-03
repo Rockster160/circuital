@@ -1,20 +1,78 @@
 import Modal from "components/modal";
+import Toast from "components/toast";
 import Map from "pages/coord_maps/map";
-import History from "pages/coord_maps/history";
+import Settings from "pages/coord_maps/settings";
+import Filter from "pages/coord_maps/filter";
 import fetchJson from "components/fetchJson";
 
 export default class Point {
   static points = [];
-  constructor({ id, x, z, color, name, width, shape, line_to_ids }) {
+  static #callbacks = [];
+  static #formCallbacks = [];
+  static #stateCallbacks = [];
+
+  constructor({
+    id,
+    x,
+    y,
+    z,
+    h,
+    v,
+    color,
+    name,
+    width,
+    shape,
+    pinned,
+    tags,
+    line_to_ids,
+    line_from_ids,
+  }) {
+    this.map = Map.instance;
+
     this.id = id;
     this.x = x;
-    this.z = z;
+    this.y = y === undefined ? null : y;
+    this.z = z === undefined ? null : z;
     this.color = color || "#0160FF";
     this.name = name || "";
-    this.map = Map.instance;
     this.width = width || 12;
     this.shape = shape || "circle";
+    this.pinned = !!pinned;
+    this.tags = tags || [];
     this.line_to_ids = line_to_ids || [];
+    this.line_from_ids = line_from_ids || [];
+
+    // Callers that only think in terms of what is on screen
+    if (h !== undefined && h !== null) {
+      this.h = h;
+    }
+    if (v !== undefined && v !== null) {
+      this.v = v;
+    }
+  }
+
+  // Which coordinate goes across and which goes down the screen depends on the
+  // plane being viewed. Everything that positions a point works through these,
+  // so a top down map and a side on one share all the same drawing code.
+  get h() {
+    return this[this.map.horizontalAxis];
+  }
+  set h(val) {
+    this[this.map.horizontalAxis] = val;
+  }
+
+  get v() {
+    return this[this.map.verticalAxis];
+  }
+  set v(val) {
+    this[this.map.verticalAxis] = val;
+  }
+
+  // Position along the axis you are looking down, which decides what is drawn
+  // on top of what. Flat maps are all one layer.
+  get depth() {
+    const axis = this.map.depthAxis;
+    return axis && this[axis] !== null ? this[axis] : 0;
   }
 
   static add(point_data) {
@@ -29,18 +87,44 @@ export default class Point {
     return this.points.find((point) => point.id === Number(id));
   }
 
-  static at(x, z) {
-    return this.points.find((point) => {
-      const { x1, x2, z1, z2 } = point.outerBounds();
-      if (x >= x1 && x <= x2 && z >= z1 && z <= z2) {
-        // return point.isAt(x, y)
-        // Map.instance.isPointInPath(point.path(), x, y)
-        // Check for actual collision
-        return true;
-      } else {
-        return false;
-      }
+  // The point you can see is the one you get: when several overlap, the one
+  // drawn on top wins the click.
+  static at(h, v) {
+    const hits = this.points.filter((point) => {
+      const { h1, h2, v1, v2 } = point.outerBounds();
+      return h >= h1 && h <= h2 && v >= v1 && v <= v2;
     });
+    if (hits.length < 2) {
+      return hits[0];
+    }
+    return hits.sort((a, b) => a.stackOrder() - b.stackOrder()).pop();
+  }
+
+  // The connection running under a spot on the map, if there is one
+  static lineAt(h, v) {
+    const tolerance = 6 * Map.instance.invZoom;
+    let closest = null;
+
+    this.points.forEach((point) => {
+      point.line_to_ids.forEach((id) => {
+        const other = Point.find(id);
+        if (!other) {
+          return;
+        }
+        const distance = distanceToSegment(h, v, point, other);
+        if (distance <= tolerance && (!closest || distance < closest.distance)) {
+          closest = { from: point, to: other, distance };
+        }
+      });
+    });
+
+    return closest;
+  }
+
+  static allTags() {
+    const tags = new Set();
+    this.points.forEach((point) => point.tags.forEach((tag) => tags.add(tag)));
+    return [...tags].sort();
   }
 
   static new(args) {
@@ -57,53 +141,128 @@ export default class Point {
     return point;
   }
 
-  static form({ id, x, z, name, color, shape, connect_from_id, form = true }) {
-    if (id) {
-      document.querySelector("input#id").value = id;
-      document.querySelector(".delete-coord").classList.remove("hidden");
-    } else {
-      document.querySelector("input#id").value = null;
-      document.querySelector(".delete-coord").classList.add("hidden");
+  static form({
+    id,
+    x,
+    y,
+    z,
+    h,
+    v,
+    name,
+    color,
+    shape,
+    pinned,
+    tags,
+    connect_from_id,
+    form = true,
+  }) {
+    const map = Map.instance;
+    const field = (selector) => document.querySelector(selector);
+
+    // A caller that only knows about what is on screen
+    const axes = { x, y, z };
+    if (h !== undefined) {
+      axes[map.horizontalAxis] = h;
     }
-    document.querySelector("input#x").value = Math.round(x);
-    document.querySelector("input#z").value = Math.round(z);
-    document.querySelector("input#color").value = color || "#0160FF";
-    document.querySelector("input#name").value = name || "";
-    document.querySelector("select#shape").value = shape || "circle";
-    document.querySelector("input#connect_from_id").value =
-      connect_from_id || null;
+    if (v !== undefined) {
+      axes[map.verticalAxis] = v;
+    }
+    ({ x, y, z } = axes);
+
+    if (id) {
+      field("input#id").value = id;
+      field(".delete-coord").classList.remove("hidden");
+    } else {
+      field("input#id").value = null;
+      field(".delete-coord").classList.add("hidden");
+    }
+    field("input#x").value = round(x);
+    field("input#y").value = round(y);
+    field("input#z").value = round(z);
+    field("input#color").value = color || "#0160FF";
+    field("input#name").value = name || "";
+    field("input#tags").value = (tags || []).join(", ");
+    field("input#pinned").checked = !!pinned;
+    field("select#shape").value = shape || "circle";
+    field("input#connect_from_id").value = connect_from_id || null;
+
+    // Only ask for the coordinates this map actually uses
+    field(".field-y").classList.toggle("hidden", !map.axes.includes("y"));
+    field(".field-z").classList.toggle("hidden", !map.axes.includes("z"));
+
+    Point.#formCallbacks.forEach((callback) => callback(id));
 
     if (form) {
       if (!Modal.shown()) {
         Modal.show("#new_point");
       }
     } else {
-      document.querySelector(".modal form").dispatchEvent(new Event("submit"));
+      Point.submitForm();
     }
   }
 
+  // requestSubmit fires one cancelable submit event. Dispatching the event by
+  // hand used to race the browser's own submit and create the point twice.
+  static submitForm() {
+    const form = document.querySelector("#point-form");
+    form.requestSubmit ? form.requestSubmit() : form.submit();
+  }
+
   static endpoint(id) {
-    const action = document.querySelector(".modal form").action;
-    return id ? `${action}/${id}` : action;
+    const base = Map.instance.pointsUrl;
+    return id ? `${base}/${id}` : base;
+  }
+
+  // Every write goes through here so a rejected change is reported and the
+  // canvas is pulled back in line with what the server actually has.
+  static request(url, opts, description) {
+    return fetchJson(url, opts).catch((error) => {
+      console.error(`[ERROR] Failed to ${description}:`, error);
+      Toast.error(`Could not ${description}. ${error.message}`);
+      Point.resync();
+      throw error;
+    });
   }
 
   static patch(id, attrs) {
-    return fetchJson(Point.endpoint(id), {
-      method: "PATCH",
-      body: attrs,
-    }).catch((error) => console.error("[ERROR] Failed to update:", error));
+    return Point.request(
+      Point.endpoint(id),
+      { method: "PATCH", body: attrs },
+      "save that change",
+    );
   }
 
   static post(attrs) {
-    return fetchJson(Point.endpoint(), { method: "POST", body: attrs }).catch(
-      (error) => console.error("[ERROR] Failed to create:", error),
+    return Point.request(
+      Point.endpoint(),
+      { method: "POST", body: attrs },
+      "create that point",
     );
   }
 
   static remove(id) {
-    return fetchJson(Point.endpoint(id), { method: "DELETE" }).catch((error) =>
-      console.error("[ERROR] Failed to destroy:", error),
+    return Point.request(
+      Point.endpoint(id),
+      { method: "DELETE" },
+      "delete that point",
     );
+  }
+
+  // Pulls the whole map back from the server, points and shapes together
+  static resync() {
+    return fetchJson(Map.instance.stateUrl, { method: "GET" })
+      .then((data) => {
+        Point.setPoints(data.points);
+        Point.#stateCallbacks.forEach((callback) => callback(data));
+        return data;
+      })
+      .catch((error) => console.error("[ERROR] Failed to resync:", error));
+  }
+
+  // Anything else that needs the rest of a full state payload
+  static onState(callback) {
+    Point.#stateCallbacks.push(callback);
+    return callback;
   }
 
   static setPoints(points) {
@@ -115,53 +274,141 @@ export default class Point {
     Point.points = [];
     points.forEach((point_data) => Point.add(point_data));
 
-    // A create only becomes undoable now, once the server has assigned an id
     const added = Point.points.find((point) => !old_ids.includes(point.id));
-    History.resolveCreate(added, (point) => Point.remove(point.id));
+    Point.#callbacks.forEach((callback) => callback(Point.points, added));
 
     if (!restore_point) {
-      return;
+      return added;
     }
     if (restore_existing_id) {
       map.mouse.point = Point.find(restore_existing_id);
     } else {
       map.mouse.point = added;
     }
+    return added;
+  }
+
+  static onChange(callback) {
+    Point.#callbacks.push(callback);
+    return callback;
+  }
+
+  // Called whenever the edit form is filled in, for the parts of it that are
+  // not simply a field with a value - tags, connections, converted coordinates
+  static onFormRender(callback) {
+    Point.#formCallbacks.push(callback);
+    return callback;
+  }
+
+  static renderForm() {
+    const id = document.querySelector("input#id").value;
+    Point.#formCallbacks.forEach((callback) => callback(id));
+  }
+
+  // Lines and points share one ordering so a low path can run underneath the
+  // places above it. Filtered-out points sink to the bottom, pinned ones float.
+  static drawables() {
+    const items = [];
+
+    this.points.forEach((point) => {
+      const faded = Filter.faded(point);
+      items.push({ line: false, point, faded, depth: point.depth, pinned: point.pinned });
+
+      point.line_to_ids.forEach((id) => {
+        const other = Point.find(id);
+        if (!other) {
+          return;
+        }
+        items.push({
+          line: true,
+          point,
+          other,
+          faded: faded && Filter.faded(other),
+          depth: (point.depth + other.depth) / 2,
+          pinned: false,
+        });
+      });
+    });
+
+    return items.sort(
+      (a, b) =>
+        rank(a) - rank(b) || a.depth - b.depth || Number(!a.line) - Number(!b.line),
+    );
   }
 
   static draw() {
-    let map = Map.instance;
-    // Draw lines first so they are underneath points
-    this.points.forEach((point) => {
-      point.line_to_ids.forEach((line_to_id) => {
-        const otherPoint = Point.find(line_to_id);
+    const map = Map.instance;
+    const fade = Settings.get("fade") / 100;
 
-        map.ctx.strokeStyle = point.color;
+    Point.drawables().forEach((item) => {
+      map.ctx.globalAlpha = item.faded ? fade : 1;
+
+      if (item.line) {
+        map.ctx.strokeStyle = item.point.color;
         map.ctx.lineWidth = 3;
         map.drawLine(
-          map.fx(point.x),
-          map.fz(point.z),
-          map.fx(otherPoint.x),
-          map.fz(otherPoint.z),
+          map.fx(item.point.h),
+          map.fv(item.point.v),
+          map.fx(item.other.h),
+          map.fv(item.other.v),
         );
-      });
+      } else {
+        item.point.draw();
+        item.point.drawLabel();
+      }
     });
-    // Draw points
-    this.points.forEach((point) => {
-      const px = point.clientX();
-      const py = point.clientY();
-      point.draw();
 
-      map.ctx.fillStyle = "grey";
-      map.ctx.font = "10px Arial";
-      map.ctx.textAlign = "left";
-      map.ctx.fillText(`(${point.x},${point.z})`, 5 + px, 10 + py);
-      map.ctx.fillText(point.name, 5 + px, 20 + py);
+    map.ctx.globalAlpha = 1;
+  }
+
+  // Points that have scrolled out of view are pinned to the edge they left by,
+  // pointing the way, so somewhere far off is still visible without anything
+  // being drawn over the middle of the map.
+  static edgeMarker(point) {
+    const map = Map.instance;
+    const [sx, sy] = [point.clientX(), point.clientY()];
+    if (sx >= 0 && sx <= map.width && sy >= 0 && sy <= map.height) {
+      return null;
+    }
+
+    // Clear of the toolbar along the top, snug everywhere else
+    const inset = { top: 46, side: 12 };
+    const x = Math.min(map.width - inset.side, Math.max(inset.side, sx));
+    const y = Math.min(map.height - inset.side, Math.max(inset.top, sy));
+
+    return { x, y, angle: Math.atan2(sy - y, sx - x) };
+  }
+
+  static drawEdgeMarkers() {
+    if (!Settings.get("edgeMarkers")) {
+      return;
+    }
+    const ctx = Map.instance.ctx;
+    const fade = Settings.get("fade") / 100;
+
+    Point.points.forEach((point) => {
+      const marker = Point.edgeMarker(point);
+      if (!marker) {
+        return;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = Filter.faded(point) ? fade : 0.7;
+      ctx.translate(marker.x, marker.y);
+      ctx.rotate(marker.angle);
+      ctx.beginPath();
+      ctx.moveTo(7, 0);
+      ctx.lineTo(-4, 4.5);
+      ctx.lineTo(-4, -4.5);
+      ctx.closePath();
+      ctx.fillStyle = point.color;
+      ctx.fill();
+      ctx.restore();
     });
   }
 
   toJson() {
-    const skipAttrs = ["map", "line_to_ids"];
+    const skipAttrs = ["map", "line_to_ids", "line_from_ids"];
     let json = {};
     for (const key in this) {
       !skipAttrs.includes(key) && (json[key] = this[key]);
@@ -174,53 +421,81 @@ export default class Point {
   attrs() {
     return {
       x: this.x,
+      y: this.y,
       z: this.z,
       name: this.name,
       color: this.color,
       shape: this.shape,
+      pinned: this.pinned,
+      tags: this.tags.join(","),
     };
   }
 
   save(json) {
-    return Point.patch(this.id, json || this.toJson());
+    return Point.patch(this.id, json || this.attrs());
   }
 
   destroy() {
     return Point.remove(this.id);
   }
 
+  connections() {
+    return [
+      ...this.line_to_ids.map((id) => ({ other: Point.find(id), outgoing: true })),
+      ...this.line_from_ids.map((id) => ({ other: Point.find(id), outgoing: false })),
+    ].filter(({ other }) => other);
+  }
+
+  // Straight line distance as drawn, across whichever plane is on screen
+  distanceTo(other) {
+    return Math.hypot(this.h - other.h, this.v - other.v);
+  }
+
+  // Minecraft order, ready to paste into chat or a teleport command
+  copyText() {
+    const parts = this.map.hasElevation ? [this.x, this.y, this.z] : [this.x, this.v];
+
+    return parts.map((part) => round(part) ?? "~").join(" ");
+  }
+
+  convertedLabel() {
+    const map = this.map;
+    if (!map.pairedDimension) {
+      return "";
+    }
+    // Only the horizontal coordinates scale between dimensions - height does not
+    const coords = [this.x, this.z].filter((value) => value !== null && value !== undefined);
+
+    return `${map.pairedDimension}: ${coords.map((value) => map.convert(value)).join(", ")}`;
+  }
+
+  coordsText() {
+    return `(${this.copyText().replace(/ /g, ", ")})`;
+  }
+
   clientX() {
-    return this.map.fx(this.x);
+    return this.map.fx(this.h);
   }
   clientY() {
-    return this.map.fz(this.z);
+    return this.map.fv(this.v);
+  }
+
+  // Higher is drawn later
+  stackOrder() {
+    return (this.pinned ? 1e6 : 0) + this.depth;
   }
 
   widthFx() {
     return this.width * this.map.invZoom;
   }
-  heightFy() {
-    return this.width * this.map.invZoom;
-  }
   outerBounds() {
-    const width = this.widthFx();
-    const height = this.heightFy();
+    const size = this.widthFx();
     return {
-      x1: this.x - width,
-      x2: this.x + width,
-      z1: this.z - height,
-      z2: this.z + height,
+      h1: this.h - size,
+      h2: this.h + size,
+      v1: this.v - size,
+      v2: this.v + size,
     };
-  }
-
-  isAt(x, y) {
-    console.log(
-      this.map.ctx.isPointInPath(this.path(), x, y),
-      x,
-      y,
-      this.outerBounds(),
-    );
-    return this.map.ctx.isPointInPath(this.path(), x, y);
   }
 
   path() {
@@ -228,11 +503,10 @@ export default class Point {
     let w = this.width;
 
     if (this.shape === "circle") {
-      w = w; // Circle is the basis of the width
       return map.dotPath(this.clientX(), this.clientY(), w);
     } else if (this.shape === "square") {
       w *= 0.8; // Slightly decrease the size of squares to match circles
-      return map.squarePath(this.clientX(), this.clientY(), w, w);
+      return map.squarePath(this.clientX(), this.clientY(), w);
     } else if (this.shape === "triangle") {
       w *= 1.1;
       return map.trianglePath(this.clientX(), this.clientY(), w);
@@ -240,17 +514,65 @@ export default class Point {
       w *= 1.4;
       return map.pointyPolyPath(this.clientX(), this.clientY(), w, w / 2, 5);
     } else {
-      map.ctx.lineWidth = 2;
-      map.ctx.strokeStyle = "red";
-      map.ctx.stroke(map.dotPath(this.clientX(), this.clientY(), w));
-      return;
+      return map.dotPath(this.clientX(), this.clientY(), w);
     }
   }
 
   draw() {
-    const map = this.map;
-    const ctx = map.ctx;
+    const ctx = this.map.ctx;
     ctx.fillStyle = this.color || "#00F";
     ctx.fill(this.path());
+
+    // A ring marks a point that has been pinned above the height ordering
+    if (this.pinned) {
+      ctx.strokeStyle = Settings.colors.label;
+      ctx.lineWidth = 1.5;
+      ctx.stroke(
+        this.map.dotPath(this.clientX(), this.clientY(), this.width * 1.9),
+      );
+    }
   }
+
+  drawLabel() {
+    const ctx = this.map.ctx;
+    const x = 6 + this.clientX();
+    const y = this.clientY();
+    const alpha = ctx.globalAlpha;
+
+    ctx.fillStyle = Settings.colors.label;
+    ctx.textAlign = "left";
+
+    if (this.name) {
+      ctx.font = "11px Arial";
+      ctx.fillText(this.name, x, y + 4);
+    }
+
+    // Coordinates sit under the name, quieter than it
+    if (Settings.get("coords")) {
+      ctx.font = "9px Arial";
+      ctx.globalAlpha = alpha * 0.65;
+      ctx.fillText(this.coordsText(), x, y + (this.name ? 15 : 4));
+      ctx.globalAlpha = alpha;
+    }
+  }
+}
+
+const rank = (item) => (item.faded ? 0 : item.pinned ? 2 : 1);
+
+const round = (val) =>
+  val === null || val === undefined || val === "" ? null : Math.round(val);
+
+// Perpendicular distance from a spot to the segment between two points
+function distanceToSegment(h, v, from, to) {
+  const dh = to.h - from.h;
+  const dv = to.v - from.v;
+  const lengthSquared = dh * dh + dv * dv;
+  if (lengthSquared === 0) {
+    return Math.hypot(h - from.h, v - from.v);
+  }
+
+  let t = ((h - from.h) * dh + (v - from.v) * dv) / lengthSquared;
+  t = Math.max(0, Math.min(1, t));
+
+  return Math.hypot(h - (from.h + t * dh), v - (from.v + t * dv));
 }

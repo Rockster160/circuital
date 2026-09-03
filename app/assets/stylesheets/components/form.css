@@ -32,10 +32,41 @@
   &[type=color] {
     padding: 0;
   }
+
+  /* A range needs its track to reach both ends of the control. Boxed in by
+     the usual padding and border, the thumb at the minimum sits a noticeable
+     way in from the edge and reads as a small value rather than none. */
+  &[type=range] {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
 }
 
 .form-control:focus {
   border-color: #007BFF;
   outline: none;
   box-shadow: 0 0 5px rgba(0, 123, 255, 0.5);
+}
+
+.field-row {
+  display: flex;
+  gap: 12px;
+
+  > .field {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  cursor: pointer;
+
+  input {
+    margin: 0;
+  }
 }

@@ -27,14 +27,35 @@ export default function fetchJson(url, opts={}) {
   return fetch(url, opts).then(async (res) => {
     // Check for HTTP errors
     if (!res.ok) {
-      const errorText = await res.text();
-      throw new Error(`HTTP error ${res.status}: ${errorText}`);
+      throw requestError(res, await res.text());
     }
     // Parse the JSON, errors here will be caught by the .catch block
     const json = await res.json();
     return json;
   }).catch((err) => {
     // Handle any error (network, parsing, etc.)
+    if (err.status) { throw err; }
     throw new Error(`Fetch error: ${err.message}`);
   });
+}
+
+// A rejected write usually comes back with something worth reading out - the
+// validation messages - rather than just a status code.
+function requestError(res, body) {
+  let details = null;
+  try {
+    details = JSON.parse(body);
+  } catch {
+    // An error page rather than JSON, which the status alone describes
+  }
+
+  const messages = details && details.errors;
+  const error = new Error(
+    messages && messages.length ? messages.join(", ") : `HTTP error ${res.status}`,
+  );
+  error.status = res.status;
+  error.details = details;
+  error.body = body;
+
+  return error;
 }

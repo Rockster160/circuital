@@ -1,50 +1,129 @@
-// Undo stack for map edits.
+import Point from "pages/coord_maps/point";
+
+// Undo and redo for map edits.
 //
 // Every entry knows how to reverse itself by issuing the opposite request. The
 // server broadcasts the result back over the map channel, so the canvas redraws
 // itself from the reversed state rather than us patching it locally.
 export default class History {
-  static #entries = [];
-  static #pendingCreate = null;
+  static #undos = [];
+  static #redos = [];
+  static #pending = null;
+  static #callbacks = [];
   static limit = 50;
 
   static record(entry) {
-    History.#entries.push(entry);
-    if (History.#entries.length > History.limit) {
-      History.#entries.shift();
+    History.#undos.push(entry);
+    if (History.#undos.length > History.limit) {
+      History.#undos.shift();
     }
+    // A fresh edit is a new branch - anything that was undone is gone
+    History.#redos = [];
+    History.#notify();
     return entry;
   }
 
-  // A new point has no id until the server assigns one, so creates are parked
-  // here and recorded once the point comes back over the channel.
+  // Points that come back to life get a new id from the server, so entries that
+  // resurrect one keep a ref that is refreshed every time it is recreated.
+  static recordCreate(label, point) {
+    const ref = { id: point.id };
+    const attrs = point.attrs();
+
+    return History.record({
+      label,
+      undo: () => Point.remove(ref.id),
+      redo: () => History.createInto(ref, attrs),
+    });
+  }
+
+  static recordDelete(point) {
+    const ref = { id: point.id };
+    const attrs = point.attrs();
+
+    return History.record({
+      label: `delete ${point.name || "point"}`,
+      undo: () => History.createInto(ref, attrs),
+      redo: () => Point.remove(ref.id),
+    });
+  }
+
+  static createInto(ref, attrs) {
+    History.#pending = { ref };
+
+    // The response carries the new id, so hitting redo straight after undo does
+    // not have to wait for the broadcast to make its way back.
+    return Point.post(attrs).then((data) => {
+      if (data && data.id) {
+        ref.id = data.id;
+        History.#pending = null;
+      }
+      return data;
+    });
+  }
+
+  // A create has no id to undo until the server has assigned one
   static expectCreate(label) {
-    History.#pendingCreate = { label };
+    History.#pending = { label };
   }
 
   static forgetCreate() {
-    History.#pendingCreate = null;
+    History.#pending = null;
   }
 
-  static resolveCreate(point, undo) {
-    if (!History.#pendingCreate || !point) {
+  static noteCreated(point) {
+    if (!History.#pending || !point) {
       return;
     }
-    const { label } = History.#pendingCreate;
-    History.#pendingCreate = null;
-    History.record({ label, undo: () => undo(point) });
+    const pending = History.#pending;
+    History.#pending = null;
+
+    if (pending.ref) {
+      pending.ref.id = point.id;
+      return;
+    }
+    History.recordCreate(pending.label, point);
   }
 
   static undo() {
-    const entry = History.#entries.pop();
+    const entry = History.#undos.pop();
     if (!entry) {
       return null;
     }
     entry.undo();
+    History.#redos.push(entry);
+    History.#notify();
     return entry;
   }
 
+  static redo() {
+    const entry = History.#redos.pop();
+    if (!entry) {
+      return null;
+    }
+    entry.redo();
+    History.#undos.push(entry);
+    History.#notify();
+    return entry;
+  }
+
+  static get nextUndo() {
+    return History.#undos[History.#undos.length - 1] || null;
+  }
+
+  static get nextRedo() {
+    return History.#redos[History.#redos.length - 1] || null;
+  }
+
   static get size() {
-    return History.#entries.length;
+    return History.#undos.length;
+  }
+
+  static onChange(callback) {
+    History.#callbacks.push(callback);
+    return callback;
+  }
+
+  static #notify() {
+    History.#callbacks.forEach((callback) => callback(History));
   }
 }

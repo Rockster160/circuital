@@ -1,36 +1,219 @@
 <div class="full-page">
-  <canvas id="coord-map"></canvas>
+  <canvas id="coord-map"
+          data-map="<%= @map.friendly_url %>"
+          data-axes="<%= @map.axes %>"
+          data-elevation="<%= @map.elevation? %>"
+          data-dimension="<%= @map.dimension %>"
+          data-paired-dimension="<%= @map.paired_dimension %>"
+          data-coordinate-ratio="<%= @map.coordinate_ratio %>"
+          data-scale="<%= @map.overworld_scale %>"
+          data-points-url="<%= coord_map_coord_points_path(@map) %>"
+          data-shapes-url="<%= coord_map_coord_shapes_path(@map) %>"
+          data-state-url="<%= state_coord_map_path(@map) %>"></canvas>
+
+  <div class="map-toolbar">
+    <button type="button" class="map-tool" data-panel="#map-index" title="Points and shapes (i)">Points</button>
+    <button type="button" class="map-tool" id="new-shape" title="Draw an area, circle or line">Shape</button>
+    <button type="button" class="map-tool" data-panel="#map-settings" title="Settings (s)">Settings</button>
+    <button type="button" class="map-tool" data-panel="#map-legend" title="Controls (?)">?</button>
+    <button type="button" class="map-tool" id="measure-tool" title="Measure distance (m)">Measure</button>
+    <span class="map-history">
+      <button type="button" class="map-tool" id="undo-btn" title="Undo (ctrl+z)">&#8630;</button>
+      <button type="button" class="map-tool" id="redo-btn" title="Redo (ctrl+shift+z)">&#8631;</button>
+    </span>
+  </div>
+
+  <aside class="map-panel" id="map-index">
+    <header>
+      <h3>Points</h3>
+      <button type="button" class="panel-close" data-close-panel>&times;</button>
+    </header>
+    <input type="search" id="point-search" class="form-control" placeholder="Search by name, tag or coordinate">
+    <div class="tag-filter" id="tag-filter"></div>
+    <div class="point-list" id="point-list"></div>
+
+    <div class="shape-section">
+      <h4>Shapes</h4>
+      <div class="point-list" id="shape-list"></div>
+    </div>
+  </aside>
+
+  <aside class="map-panel" id="map-settings">
+    <header>
+      <h3>Settings</h3>
+      <button type="button" class="panel-close" data-close-panel>&times;</button>
+    </header>
+
+    <div class="field" id="plane-field">
+      <label for="setting-plane">Viewing plane</label>
+      <select id="setting-plane" class="form-control"></select>
+    </div>
+
+    <% others = CoordMap.where.not(id: @map.id).order(:name) %>
+    <% if others.any? %>
+      <div class="field">
+        <label for="setting-overlay">Overlay another map</label>
+        <select id="setting-overlay" class="form-control">
+          <option value="">None</option>
+          <% others.each do |other| %>
+            <option value="<%= other.friendly_url %>"
+                    data-state-url="<%= state_coord_map_path(other) %>">
+              <%= other.name %><%= " (#{other.dimension})" if other.dimension.present? %>
+            </option>
+          <% end %>
+        </select>
+      </div>
+
+      <div class="field" id="overlay-scale-field">
+        <label for="setting-overlay-scale">Overlay scale</label>
+        <select id="setting-overlay-scale" class="form-control">
+          <option value="">Work it out from the dimensions</option>
+          <option value="8">&times;8 &mdash; Nether coordinates into the Overworld</option>
+          <option value="1">&times;1 &mdash; use the coordinates as they are</option>
+          <option value="0.125">&divide;8 &mdash; Overworld coordinates into the Nether</option>
+        </select>
+        <p class="field-hint" id="overlay-note"></p>
+      </div>
+    <% end %>
+
+    <div class="field">
+      <label for="setting-theme">Theme</label>
+      <select id="setting-theme" class="form-control">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="paper">Paper</option>
+        <option value="custom">Custom</option>
+      </select>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="setting-background">Background</label>
+        <input type="color" id="setting-background" class="form-control">
+      </div>
+      <div class="field">
+        <label for="setting-grid">Grid</label>
+        <input type="color" id="setting-grid" class="form-control">
+      </div>
+      <div class="field">
+        <label for="setting-label">Labels</label>
+        <input type="color" id="setting-label" class="form-control">
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="setting-fade">Faded point opacity <span class="field-value" id="setting-fade-value"></span></label>
+      <input type="range" id="setting-fade" min="0" max="60" step="5" class="form-control">
+    </div>
+
+    <label class="check"><input type="checkbox" id="setting-coords"> Show coordinates under names</label>
+    <label class="check"><input type="checkbox" id="setting-edges"> Point at off-screen places from the edge</label>
+    <label class="check"><input type="checkbox" id="setting-compass"> Show the compass</label>
+    <label class="check"><input type="checkbox" id="setting-grid-labels"> Label grid lines</label>
+    <label class="check"><input type="checkbox" id="setting-remember-view"> Remember pan &amp; zoom</label>
+
+    <div class="actions">
+      <%= link_to "Edit map", edit_coord_map_path(@map), class: "btn inline-btn" %>
+      <button type="button" class="btn inline-btn" id="reset-settings">Reset</button>
+    </div>
+  </aside>
+
+  <aside class="map-panel" id="map-legend">
+    <header>
+      <h3>Controls</h3>
+      <button type="button" class="panel-close" data-close-panel>&times;</button>
+    </header>
+
+    <div class="scale-readout">
+      <div class="scale-line"><span class="scale-bar"></span> <b id="scale-step">&mdash;</b></div>
+      <div class="scale-view" id="scale-view">&mdash;</div>
+    </div>
+
+    <dl class="legend-keys">
+      <dt>Drag</dt><dd>Pan the map</dd>
+      <dt>Wheel</dt><dd>Zoom to the cursor</dd>
+      <dt>Click point</dt><dd>Edit it, and its connections</dd>
+      <dt>Drag point</dt><dd>Move it</dd>
+      <dt>Right click</dt><dd>New point here</dd>
+      <dt>Right drag</dt><dd>Connect to another point, or make one</dd>
+      <dt>Alt + click line</dt><dd>Delete that connection</dd>
+      <dt>Enter</dt><dd>Fit everything on screen</dd>
+      <dt>m</dt><dd>Measure distance between two spots</dd>
+      <dt>c</dt><dd>Copy the hovered point's coordinates</dd>
+      <dt>i / s / ?</dt><dd>Points, settings, this panel</dd>
+      <dt>ctrl + z</dt><dd>Undo</dd>
+      <dt>ctrl + shift + z</dt><dd>Redo</dd>
+      <dt>Backspace</dt><dd>Delete the open point</dd>
+    </dl>
+
+    <div class="legend-layers">
+      Points are drawn in height order, so a low path passes under the places
+      above it. Pinned points always sit on top, and shapes always sit at the
+      bottom. Arrows around the edge point at places that are off screen.
+      Settings can look at the same world from the side, or lay another map
+      over this one.
+    </div>
+  </aside>
 </div>
 
-<%#= modal_btn("Hi", :new_point, class: :btn) %>
 <%= render_modal :new_point do %>
-  <%= form_with(model: [@map, @map.coord_points.new], local: true) do |f| %>
+  <%= form_with(model: [@map, @map.coord_points.new], local: true, id: "point-form") do |f| %>
     <%= hidden_field_tag :id, nil %>
     <%= hidden_field_tag :connect_from_id, nil %>
 
-    <div class="field">
-      <%= label_tag :x %> </br>
-      <%= text_field_tag :x, nil, class: "form-control" %>
+    <div class="field-row coord-fields">
+      <div class="field">
+        <%= label_tag :x %>
+        <%= text_field_tag :x, nil, class: "form-control" %>
+      </div>
+
+      <div class="field field-y">
+        <%= label_tag :y, @map.elevation? ? "Y (height)" : "Y" %>
+        <%= text_field_tag :y, nil, class: "form-control" %>
+      </div>
+
+      <div class="field field-z">
+        <%= label_tag :z %>
+        <%= text_field_tag :z, nil, class: "form-control" %>
+      </div>
     </div>
 
-    <div class="field">
-      <%= label_tag :z %> </br>
-      <%= text_field_tag :z, nil, class: "form-control" %>
-    </div>
+    <p class="coord-readout"><code id="coord-readout" title="Click to copy">&mdash;</code></p>
 
     <div class="field">
-      <%= label_tag :name %> </br>
+      <%= label_tag :name %>
       <%= text_field_tag :name, nil, class: "form-control" %>
     </div>
 
-    <div class="field">
-      <%= label_tag :shape %> </br>
-      <%= select_tag :shape, options_for_select(CoordPoint.shapes.keys.map { |shape| [shape.to_s.humanize, shape] }), class: "form-control" %>
+    <div class="field-row">
+      <div class="field">
+        <%= label_tag :shape %>
+        <%= select_tag :shape, options_for_select(CoordPoint.shapes.keys.map { |shape| [shape.to_s.humanize, shape] }), class: "form-control" %>
+      </div>
+
+      <div class="field">
+        <%= label_tag :color %>
+        <%= color_field_tag :color, nil, class: "form-control" %>
+      </div>
     </div>
 
     <div class="field">
-      <%= label_tag :color %> </br>
-      <%= color_field_tag :color, nil, class: "form-control" %>
+      <%= label_tag :tags %>
+      <%= text_field_tag :tags, nil, class: "form-control", placeholder: "comma, separated, tags" %>
+      <div class="tag-suggestions" id="tag-suggestions"></div>
+    </div>
+
+    <label class="check"><%= check_box_tag :pinned %> Always draw on top</label>
+
+    <div class="point-meta">
+      <div class="point-converted" id="point-converted"></div>
+
+      <h4>Connections</h4>
+      <div class="connection-add">
+        <%= select_tag :connect_target, nil, class: "form-control", id: "connect-target" %>
+        <button type="button" class="btn inline-btn" id="add-connection">Connect</button>
+      </div>
+      <div class="point-connections" id="point-connections"></div>
     </div>
 
     <div class="actions justify-between">
@@ -39,4 +222,117 @@
       <%= f.submit "Save", class: :btn %>
     </div>
   <% end %>
+<% end %>
+
+<%= render_modal :new_shape do %>
+  <form id="shape-form">
+    <input type="hidden" id="shape_id">
+
+    <div class="field-row">
+      <div class="field">
+        <label for="shape_kind">Kind</label>
+        <select id="shape_kind" class="form-control">
+          <option value="polygon">Area or path</option>
+          <option value="circle">Circle</option>
+          <option value="vector">Vector or line</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="shape_name">Name</label>
+        <input type="text" id="shape_name" class="form-control">
+      </div>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="shape_color">Colour</label>
+        <input type="color" id="shape_color" class="form-control" value="#4488ff">
+      </div>
+
+      <div class="field">
+        <label for="shape_opacity">Shading <span class="field-value" id="shape_opacity_value"></span></label>
+        <input type="range" id="shape_opacity" min="0" max="80" step="5" class="form-control">
+      </div>
+    </div>
+
+    <div class="field shape-definition">
+      <label for="shape_definition">Coordinates</label>
+      <textarea id="shape_definition" class="form-control" rows="6"></textarea>
+
+      <div class="field-hint" data-hint="polygon">
+        <p>
+          One point per line. Separators are ignored, so a line copied straight
+          out of the game works as it is. Two numbers are X and Z; three are
+          X, Y and Z.
+        </p>
+        <pre>1245 70 -3278
+1173 -3385
+-1510.0 / 70.0 / -7777.0</pre>
+        <p>
+          A simple square, and the same thing left open as a path by unticking
+          <b>Close and shade</b>:
+        </p>
+        <pre>-2144 4687
+-2144 4000
+-1500 4000
+-1500 4687</pre>
+      </div>
+
+      <div class="field-hint" data-hint="vector">
+        <p>
+          A start point, an arrow, and a direction. The direction's own length is
+          how far it runs — this one goes 300 east and 400 north from the gate:
+        </p>
+        <pre>410 74 -2558 -> 300 0 -400</pre>
+        <p>
+          Tick <b>Run past the end</b> to carry on to the edge of the map instead
+          of stopping. Or describe the line rather than plotting it:
+        </p>
+        <pre>x = 1200
+z > -3000
+z &lt; 500</pre>
+        <p>...which is the line X&nbsp;=&nbsp;1200, drawn only between those two
+        Z values. Leave the bounds off and it runs forever. Slopes work too:</p>
+        <pre>z = 2x + 500</pre>
+      </div>
+    </div>
+
+    <div class="shape-centre">
+      <div class="field-row">
+        <div class="field">
+          <label for="shape_center_x">Centre X</label>
+          <input type="text" id="shape_center_x" class="form-control">
+        </div>
+        <div class="field">
+          <label for="shape_center_y">Centre Y</label>
+          <input type="text" id="shape_center_y" class="form-control">
+        </div>
+        <div class="field">
+          <label for="shape_center_z">Centre Z</label>
+          <input type="text" id="shape_center_z" class="form-control">
+        </div>
+        <div class="field">
+          <label for="shape_radius">Radius</label>
+          <input type="text" id="shape_radius" class="form-control">
+        </div>
+      </div>
+    </div>
+
+    <div class="shape-polygon-options">
+      <label class="check"><input type="checkbox" id="shape_closed" checked> Close and shade it</label>
+      <label class="check"><input type="checkbox" id="shape_show_coords"> Label each corner with its coordinates</label>
+    </div>
+
+    <div class="shape-extends">
+      <label class="check"><input type="checkbox" id="shape_extend_start"> Run back past the start</label>
+      <label class="check"><input type="checkbox" id="shape_extend_end"> Run past the end</label>
+    </div>
+
+    <div class="actions justify-between">
+      <button type="button" class="btn danger delete-shape">Delete</button>
+      <span></span>
+      <button type="submit" class="btn">Save shape</button>
+    </div>
+  </form>
 <% end %>

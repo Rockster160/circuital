@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_08_29_172039) do
+ActiveRecord::Schema[8.0].define(version: 2026_08_31_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -33,6 +33,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_172039) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.text "friendly_url"
+    t.text "axes", default: "xyz", null: false
+    t.text "dimension"
     t.index ["friendly_url"], name: "index_coord_maps_on_friendly_url", unique: true
   end
 
@@ -45,7 +47,32 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_172039) do
     t.text "color"
     t.integer "shape", default: 0
     t.bigint "coord_map_id"
+    t.float "y"
+    t.boolean "pinned", default: false, null: false
+    t.text "tags", default: [], array: true
     t.index ["coord_map_id"], name: "index_coord_points_on_coord_map_id"
+    t.index ["tags"], name: "index_coord_points_on_tags", using: :gin
+  end
+
+  create_table "coord_shapes", force: :cascade do |t|
+    t.bigint "coord_map_id"
+    t.integer "kind", default: 0, null: false
+    t.text "name"
+    t.text "color"
+    t.integer "opacity", default: 20, null: false
+    t.text "definition"
+    t.jsonb "geometry"
+    t.float "center_x"
+    t.float "center_y"
+    t.float "center_z"
+    t.float "radius"
+    t.boolean "extend_start", default: false, null: false
+    t.boolean "extend_end", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.boolean "closed", default: true, null: false
+    t.boolean "show_coords", default: false, null: false
+    t.index ["coord_map_id"], name: "index_coord_shapes_on_coord_map_id"
   end
 
   create_table "list_items", force: :cascade do |t|
@@ -67,4 +94,5 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_172039) do
   add_foreign_key "coord_lines", "coord_points", column: "line_from_id"
   add_foreign_key "coord_lines", "coord_points", column: "line_to_id"
   add_foreign_key "coord_points", "coord_maps"
+  add_foreign_key "coord_shapes", "coord_maps"
 end

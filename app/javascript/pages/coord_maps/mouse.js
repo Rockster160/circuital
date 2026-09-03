@@ -1,12 +1,15 @@
 export default class Mouse {
   constructor(evt, map) {
-    this.clientX = evt.clientX;
-    this.clientY = evt.clientY;
+    const { sx, sy } = map.pointer(evt);
+    this.clientX = sx;
+    this.clientY = sy;
 
-    this.x = map.absX(evt.clientX);
-    this.z = map.absZ(evt.clientY);
+    const { h, v } = map.worldAt(evt);
+    this.h = h;
+    this.v = v;
 
     this.button = evt.button;
+    this.alt = evt.altKey;
     this.point = null;
 
     this.dragging = false;

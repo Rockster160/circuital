@@ -1,21 +1,39 @@
 import Point from "pages/coord_maps/point";
 import Mouse from "pages/coord_maps/mouse";
 import History from "pages/coord_maps/history";
+import Toast from "components/toast";
+import { connectPoints, disconnectPoints } from "pages/coord_maps/actions";
 
 let map = null;
 let mouse = null;
 
 export function addMapListeners(newMap) {
   map = newMap;
-  map.canvas.addEventListener("wheel", (evt) => {
-    let zoomIn = evt.deltaY < 0;
-    map.zoom = map.zoom * (zoomIn ? 1.1 : 0.9);
-  });
+
+  map.canvas.addEventListener(
+    "wheel",
+    (evt) => {
+      evt.preventDefault();
+
+      // Scale off how far the wheel actually turned, so a trackpad nudge is a
+      // nudge and a mouse notch is a notch - then hold the cursor in place.
+      const { sx, sy } = map.pointer(evt);
+      const factor = Math.exp(-evt.deltaY * 0.002);
+      map.zoomAt(sx, sy, factor);
+    },
+    { passive: false },
+  );
+
   map.canvas.onmouseup = (evt) => (map.dragging = false);
-  map.canvas.onmouseleave = (evt) => (map.dragging = false);
+  map.canvas.onmouseleave = (evt) => {
+    map.dragging = false;
+    map.hoverX = null;
+    map.hoverY = null;
+  };
   map.canvas.onmousemove = (evt) => {
-    map.hoverX = evt.clientX;
-    map.hoverY = evt.clientY;
+    const { sx, sy } = map.pointer(evt);
+    map.hoverX = sx;
+    map.hoverY = sy;
 
     if (!map.dragging) {
       return;
@@ -23,6 +41,7 @@ export function addMapListeners(newMap) {
 
     map.x = map.x - evt.movementX * map.invZoom;
     map.y = map.y - evt.movementY * map.invZoom;
+    map.persistView();
   };
 }
 
@@ -32,22 +51,31 @@ window.oncontextmenu = function (evt) {
 };
 
 document.addEventListener("mousedown", (evt) => {
+  if (!map || !map.canvas.contains(evt.target)) {
+    return;
+  }
   mouse = new Mouse(evt, map);
   map.mouse = mouse;
 
-  const point = Point.at(mouse.x, mouse.z);
+  // The tape measure takes over the left button while it is armed
+  if (map.measuring && mouse.left) {
+    map.measure = { from: { h: mouse.h, v: mouse.v }, to: { h: mouse.h, v: mouse.v } };
+    return;
+  }
+
+  const point = Point.at(mouse.h, mouse.v);
   mouse.point = point; // Might be null
 
   if (!point) {
-    return (map.dragging = mouse.left);
+    return (map.dragging = mouse.left && !mouse.alt);
   }
 
   // Remember where the point started so an accidental drag can be undone
-  mouse.origin = { id: point.id, x: point.x, z: point.z };
+  mouse.origin = { id: point.id, x: point.x, y: point.y, z: point.z };
 
   // Set mouse coords so dragged line is centered on point
-  mouse.x = point.x;
-  mouse.z = point.z;
+  mouse.h = point.h;
+  mouse.v = point.v;
 });
 
 document.addEventListener("mouseup", (evt) => {
@@ -55,47 +83,43 @@ document.addEventListener("mouseup", (evt) => {
     return;
   }
 
+  if (map.measuring && mouse.left) {
+    map.mouse = null;
+    mouse = null;
+    return;
+  }
+
   if (mouse.left) {
     if (mouse.dragging) {
       if (mouse.point) {
-        const origin = mouse.origin;
-        if (origin && (origin.x !== mouse.point.x || origin.z !== mouse.point.z)) {
-          History.record({
-            label: `move ${mouse.point.name || "point"}`,
-            undo: () => Point.patch(origin.id, { x: origin.x, z: origin.z }),
-          });
-        }
+        recordMove(mouse.point, mouse.origin);
         mouse.point.save();
       } else {
         // Released after dragging, but did not start on a point
       }
-    } else {
+    } else if (mouse.point) {
       // Regular left click
-      if (mouse.point) {
-        Point.edit(mouse.point);
-      }
+      Point.edit(mouse.point);
+    } else if (mouse.alt) {
+      // Alt clicking empty space aims at whatever connection runs through it
+      deleteLineAt(mouse.h, mouse.v);
     }
   } else if (mouse.right) {
     if (mouse.dragging) {
-      const [x, z] = [map.absX(evt.clientX), map.absZ(evt.clientY)];
+      const { h, v } = map.worldAt(evt);
       if (mouse.point) {
         // Right mouse released after dragging a point
-        const nextPoint = Point.at(x, z);
+        const nextPoint = Point.at(h, v);
         if (nextPoint) {
           // Released ON a point
-          const from = mouse.point.id;
-          History.record({
-            label: "connect",
-            undo: () => Point.patch(from, { disconnect_to_id: nextPoint.id }),
-          });
-          mouse.point.save({ connect_to_id: nextPoint.id });
+          connectPoints(mouse.point, nextPoint);
         } else {
           // Released NOT on a point
           Point.create({
             ...mouse.point.toJson(),
             id: null,
-            x,
-            z,
+            h,
+            v,
             name: null,
             connect_from_id: mouse.point.id,
           });
@@ -108,7 +132,7 @@ document.addEventListener("mouseup", (evt) => {
       }
     } else {
       // Regular right click
-      Point.new({ x: mouse.x, z: mouse.z });
+      Point.new({ h: mouse.h, v: mouse.v });
     }
   }
 
@@ -122,18 +146,48 @@ document.addEventListener("mousemove", (evt) => {
   }
   mouse.dragging = true;
 
+  if (map.measuring && mouse.left && map.measure) {
+    const { h, v } = map.worldAt(evt);
+    map.measure.to = { h, v };
+    return;
+  }
+
   if (mouse?.left && mouse.point) {
     // Dragging point to new location
-    mouse.point.x = Math.round(map.absX(evt.clientX));
-    mouse.point.z = Math.round(map.absZ(evt.clientY));
+    const { h, v } = map.worldAt(evt);
+    mouse.point.h = Math.round(h);
+    mouse.point.v = Math.round(v);
   }
   if (mouse?.right && !mouse.point) {
     // Create new default point and draw line to it
     mouse.point = Point.create({
-      x: Math.round(mouse.x),
-      z: Math.round(mouse.z),
+      h: Math.round(mouse.h),
+      v: Math.round(mouse.v),
     });
-    mouse.x = mouse.point.x;
-    mouse.z = mouse.point.z;
+    mouse.h = mouse.point.h;
+    mouse.v = mouse.point.v;
   }
 });
+
+function recordMove(point, origin) {
+  if (!origin || (origin.x === point.x && origin.y === point.y && origin.z === point.z)) {
+    return;
+  }
+  const moved = { x: point.x, y: point.y, z: point.z };
+
+  History.record({
+    label: `move ${point.name || "point"}`,
+    undo: () => Point.patch(origin.id, { x: origin.x, y: origin.y, z: origin.z }),
+    redo: () => Point.patch(origin.id, moved),
+  });
+}
+
+function deleteLineAt(h, v) {
+  const line = Point.lineAt(h, v);
+  if (!line) {
+    return;
+  }
+
+  disconnectPoints(line.from, line.to);
+  Toast.info(`Disconnected ${line.from.name || "point"} from ${line.to.name || "point"}`);
+}

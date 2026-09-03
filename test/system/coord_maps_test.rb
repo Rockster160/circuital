@@ -1,0 +1,570 @@
+require "application_system_test_case"
+
+class CoordMapsTest < ApplicationSystemTestCase
+  setup do
+    @map = CoordMap.create!(name: "Test World", dimension: "overworld", axes: "xyz")
+    @home = @map.coord_points.create!(x: 100, y: 70, z: -200, name: "Home", color: "#ff0000", shape: :circle, tags: "base, portal")
+    @mine = @map.coord_points.create!(x: 400, y: 12, z: -600, name: "Deep Mine", color: "#00ff00", shape: :square, tags: "mine")
+    @home.lines_from.create!(line_to: @mine)
+
+    @nether = CoordMap.create!(name: "Test Nether", dimension: "nether", axes: "xyz")
+    @nether_hub = @nether.coord_points.create!(x: 100, y: 64, z: -200, name: "Hub", color: "#0000ff", shape: :star)
+
+    # The browser is shared between tests, so clear anything an earlier test
+    # deliberately logged before this one starts watching
+    console_errors
+  end
+
+  # Points arrive over the cable a moment after the page loads, and the first
+  # delivery also fits the view, so anything measuring the map has to wait.
+  def wait_for_points(count = 2)
+    wait_until { page.evaluate_script("window.Point.points.length") >= count }
+    assert_equal count, page.evaluate_script("window.Point.points.length")
+  end
+
+  def wait_until(timeout: 5)
+    deadline = Time.now + timeout
+    sleep 0.05 until yield || Time.now > deadline
+    yield
+  end
+
+  test "the map boots without console errors" do
+    visit coord_map_path(@map)
+
+    assert_selector "canvas#coord-map"
+    assert page.evaluate_script("!!window.map"), "the map never initialised"
+    assert_equal "z", page.evaluate_script("window.map.verticalAxis")
+    assert page.evaluate_script("window.map.hasElevation")
+    assert_equal "nether", page.evaluate_script("window.map.pairedDimension")
+
+    assert_empty console_errors
+  end
+
+  test "the points index lists, filters and jumps" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    assert_selector "#point-list .point-row", count: 2
+    assert_text "Home"
+    assert_text "100 70 -200"
+
+    fill_in "point-search", with: "mine"
+    assert_selector "#point-list .point-row", count: 1
+    assert_text "Deep Mine"
+
+    fill_in "point-search", with: ""
+    assert_selector "#point-list .point-row", count: 2
+
+    # Tag filtering fades rather than hides
+    find("#tag-filter .tag-chip", text: "mine").click
+    assert_selector "#point-list .point-row", count: 2
+    assert_selector "#point-list .point-row.dimmed", count: 1
+
+    find("#tag-filter .tag-chip", text: "show all").click
+    assert_no_selector "#point-list .point-row.dimmed"
+
+    find(".point-row", text: "Deep Mine").find(".point-label").click
+    assert_in_delta 400, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+    assert_in_delta(-600, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5)
+  end
+
+  test "zooming holds the spot under the cursor" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.map.setZoom(1); window.map.x = -100; window.map.y = -100")
+    before = page.evaluate_script("window.map.absX(300)")
+    page.execute_script("window.map.zoomAt(300, 200, 2.5)")
+    after = page.evaluate_script("window.map.absX(300)")
+
+    assert_in_delta before, after, 0.001
+    assert_operator page.evaluate_script("window.map.zoom"), :>, 1
+  end
+
+  test "settings change the theme and stick across a reload" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-settings']").click
+
+    select "Light", from: "setting-theme"
+    assert_selector "body[data-map-contrast='light']"
+
+    visit coord_map_path(@map)
+    assert_selector "body[data-map-contrast='light']"
+    assert_equal "light", page.evaluate_script("document.querySelector('#setting-theme').value")
+  end
+
+  test "the legend reports the scale of the view" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-legend']").click
+
+    assert_text "blocks per square"
+    assert_text(/View covers [\d,]+ × [\d,]+ blocks/)
+    assert_text "Alt + click line"
+  end
+
+  test "a new point is created once, with its height and tags" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    page.execute_script("window.Point.new({ x: 42, v: -84 })")
+    assert_selector ".modal-wrapper.show"
+
+    # Coordinates sit on one row, and the map uses all three
+    assert_equal "42", find("input#x").value
+    assert_selector ".field-y:not(.hidden)"
+    assert_selector ".field-z:not(.hidden)"
+
+    fill_in "y", with: 64
+    fill_in "name", with: "Outpost"
+    fill_in "tags", with: "base"
+    find("input#pinned").click
+    find("input[type=submit]").click
+
+    assert_no_selector ".modal-wrapper.show"
+    assert_selector ".point-row", text: "Outpost"
+
+    point = @map.coord_points.find_by(name: "Outpost")
+    assert_equal [42, 64, -84], [point.x, point.y, point.z].map(&:to_i)
+    assert_equal ["base"], point.tags
+    assert point.pinned
+    assert_equal 1, @map.coord_points.where(name: "Outpost").count, "the point was created twice"
+    assert_empty console_errors
+  end
+
+  test "enter in the form saves exactly one point" do
+    visit coord_map_path(@map)
+
+    page.execute_script("window.Point.new({ x: 7, v: -7 })")
+    fill_in "name", with: "Once"
+    find("input#name").send_keys(:enter)
+
+    assert_no_selector ".modal-wrapper.show"
+    wait_until { @map.coord_points.exists?(name: "Once") }
+    sleep 0.5 # a second submit would land in this window
+    assert_equal 1, @map.coord_points.where(name: "Once").count
+  end
+
+  test "dragging out a new point makes two points and a line, not four" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    canvas = find("canvas#coord-map")
+    page.driver.browser.action
+        .move_to(canvas.native, -200, -100)
+        .pointer_down(:right)
+        .move_by(60, 40)
+        .move_by(60, 40)
+        .pointer_up(:right)
+        .perform
+
+    wait_until { @map.coord_points.count == 4 }
+    assert_equal 4, @map.coord_points.count, "a right drag should leave exactly two new points"
+
+    from, to = @map.coord_points.order(:id).last(2)
+    assert_equal [to.id], from.reload.line_to_ids
+    assert_empty console_errors
+  end
+
+  test "undo reverses a delete and redo puts it back" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    find(".point-row", text: "Deep Mine").hover
+    find(".point-row", text: "Deep Mine").find("button[title='Delete']").click
+    wait_until { @map.coord_points.count == 1 }
+    assert_equal 1, @map.coord_points.count
+
+    assert_equal "delete Deep Mine", page.evaluate_script("window.History.nextUndo.label")
+    page.execute_script("window.History.undo()")
+    wait_until { @map.coord_points.count == 2 }
+    assert_equal 2, @map.coord_points.count
+    assert @map.coord_points.exists?(name: "Deep Mine")
+
+    # The point came back with a new id, so redo has to chase it
+    page.execute_script("window.History.redo()")
+    wait_until { @map.coord_points.count == 1 }
+    assert_equal 1, @map.coord_points.count
+    assert_not @map.coord_points.exists?(name: "Deep Mine")
+  end
+
+  test "a rejected write is reported and the canvas is put back" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    # Drag a point somewhere the server will refuse, the way a failed save used
+    # to leave the canvas showing a change that never happened
+    page.execute_script(<<~JS)
+      const point = window.Point.find(#{@home.id});
+      point.x = 999;
+      point.save({ x: null });
+    JS
+
+    assert_selector ".toast-error"
+    wait_until { page.evaluate_script("window.Point.find(#{@home.id}).x") == 100 }
+    assert_equal 100, page.evaluate_script("window.Point.find(#{@home.id}).x")
+    assert_equal 100, @home.reload.x
+  end
+
+  test "the index draws each point's own shape" do
+    star = @map.coord_points.create!(x: 1, y: 2, z: 3, name: "Starred", color: "#ffcc00", shape: :star, pinned: true)
+
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points(3)
+
+    circle = find(".point-row", text: "Home")
+    assert_selector ".point-row svg.shape-icon", count: 3
+    assert circle.has_css?("svg.shape-icon circle", count: 1), "an unpinned circle should draw one circle"
+
+    square = find(".point-row", text: "Deep Mine")
+    assert square.has_css?("svg.shape-icon rect"), "a square point should draw a rect"
+
+    starred = find(".point-row", text: "Starred")
+    assert starred.has_css?("svg.shape-icon polygon"), "a star point should draw a polygon"
+    # The ring the canvas draws around a pinned point shows up here too
+    assert starred.has_css?("svg.shape-icon circle"), "a pinned point should draw its ring"
+    assert_equal star.id, @map.coord_points.find_by(name: "Starred").id
+  end
+
+  test "connections are managed from the point form" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_selector ".modal-wrapper.show"
+    assert_selector ".connection", text: "Deep Mine"
+
+    find(".connection", text: "Deep Mine").find("button", text: "remove").click
+    wait_until { @home.reload.line_to_ids.empty? }
+    assert_empty @home.reload.line_to_ids
+
+    select "Deep Mine (400 12 -600)", from: "connect-target"
+    click_button "Connect"
+    wait_until { @home.reload.line_to_ids.any? }
+    assert_equal [@mine.id], @home.reload.line_to_ids
+  end
+
+  test "the compass says which way the map is facing" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    assert find("#setting-compass").checked?
+    assert_equal({ "top" => "N", "bottom" => "S", "left" => "W", "right" => "E" },
+                 page.evaluate_script("window.map.bearings()"))
+
+    # From the side the vertical axis is height, which is not a compass point
+    select "Height, looking north (X / Y)", from: "setting-plane"
+    assert_equal "up", page.evaluate_script("window.map.bearings().top")
+    assert_equal "down", page.evaluate_script("window.map.bearings().bottom")
+    assert_equal "E", page.evaluate_script("window.map.bearings().right")
+
+    # Looking along x instead, the horizontal axis is z and +z is south
+    select "Height, looking east (Z / Y)", from: "setting-plane"
+    assert_equal "S", page.evaluate_script("window.map.bearings().right")
+    assert_equal "N", page.evaluate_script("window.map.bearings().left")
+
+    uncheck "setting-compass"
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_not find("#setting-compass").checked?, "the choice is remembered"
+
+    check "setting-compass"
+    select "Top down (X / Z)", from: "setting-plane"
+    assert_empty console_errors
+  end
+
+  test "the same map can be looked at from the side" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    assert_equal "z", page.evaluate_script("window.map.verticalAxis")
+
+    select "Height, looking north (X / Y)", from: "setting-plane"
+    assert_equal "y", page.evaluate_script("window.map.verticalAxis")
+    assert_equal "x", page.evaluate_script("window.map.horizontalAxis")
+    assert_equal "z", page.evaluate_script("window.map.depthAxis")
+
+    # Height reads upward, so the deep mine sits below the surface home
+    assert_operator page.evaluate_script("window.map.fv(#{@mine.y})"), :>,
+                    page.evaluate_script("window.map.fv(#{@home.y})")
+
+    # And the view refits, rather than leaving everything off screen
+    assert_in_delta 41, page.evaluate_script("window.map.absV(window.map.height / 2)"), 20
+    assert_empty console_errors
+  end
+
+  test "a shape is drawn under everything and listed with the points" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    find("#new-shape").click
+    assert_selector ".modal-wrapper.show #shape-form"
+
+    select "Area or path", from: "shape_kind"
+    fill_in "shape_name", with: "Spawn zone"
+    fill_in "shape_definition", with: "0, 0
+500, 0
+500, 500
+0, 500"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    shape = @map.coord_shapes.sole
+    assert_equal "polygon", shape.kind
+    assert_equal 4, shape.geometry["points"].length
+
+    assert_selector "#shape-list .point-row", text: "Spawn zone"
+    assert_selector "#shape-list .point-row", text: "area · 4 points"
+    assert_empty console_errors
+  end
+
+  test "a circle and a formula line are accepted too" do
+    visit coord_map_path(@map)
+
+    page.execute_script(<<~JS)
+      window.Shape.post({ kind: "circle", name: "Range", color: "#ff8800",
+                          center_x: 100, center_z: -200, radius: 800 });
+    JS
+    wait_until { @map.coord_shapes.exists?(name: "Range") }
+    assert_equal 800, @map.coord_shapes.find_by(name: "Range").geometry["radius"]
+
+    page.execute_script(<<~'JS')
+      window.Shape.post({ kind: "vector", name: "Border", color: "#ff0000",
+                          definition: "x = 1200\nz > -3000" });
+    JS
+    wait_until { @map.coord_shapes.exists?(name: "Border") }
+    border = @map.coord_shapes.find_by(name: "Border")
+    assert border.formula?
+    assert_equal 1200, border.geometry["relation"]["offset"]
+  end
+
+  test "the shading slider says what it is set to" do
+    visit coord_map_path(@map)
+    find("#new-shape").click
+
+    assert_selector "#shape_opacity_value", text: "— 20%"
+
+    # The left hand end is none at all, which is a legitimate setting for an
+    # outline but looks like any other step on the track
+    page.execute_script(<<~'JS')
+      const slider = document.querySelector("#shape_opacity");
+      slider.value = 0;
+      slider.dispatchEvent(new Event("input"));
+    JS
+    assert_selector "#shape_opacity_value", text: "outline only, no fill"
+
+    fill_in "shape_name", with: "Slime chunk"
+    fill_in "shape_definition", with: "464 -2896\n464 -2881\n479 -2881\n479 -2896"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    assert_equal 0, @map.coord_shapes.sole.opacity
+    assert_empty console_errors
+  end
+
+  test "a polygon can be told to label its corners" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    find("#new-shape").click
+
+    select "Area or path", from: "shape_kind"
+    assert_selector "#shape_show_coords"
+    assert_not find("#shape_show_coords").checked?, "off unless asked for"
+
+    fill_in "shape_name", with: "Slime chunk"
+    fill_in "shape_definition", with: "464 -2896\n464 -2881\n479 -2881\n479 -2896"
+    check "shape_show_coords"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    assert @map.coord_shapes.sole.show_coords
+
+    # And it comes back set when the shape is opened again
+    row = find("#shape-list .point-row", text: "Slime chunk")
+    row.hover
+    row.find("button[title='Edit']").click
+    assert find("#shape_show_coords").checked?
+    assert find("#shape_closed").checked?
+
+    # It only applies to a run of points, so the vector form does not offer it
+    select "Vector or line", from: "shape_kind"
+    assert_selector ".shape-polygon-options.hidden", visible: :all
+    assert_empty console_errors
+  end
+
+  test "a vector is written as a start and a direction" do
+    visit coord_map_path(@map)
+    find("#new-shape").click
+
+    select "Vector or line", from: "shape_kind"
+    # The form only asks for what this kind needs
+    assert_selector ".shape-extends:not(.hidden)"
+    assert_selector ".shape-polygon-options.hidden", visible: :all
+    assert_selector ".shape-centre.hidden", visible: :all
+    assert_selector "[data-hint='vector']", text: "410 74 -2558 -> 300 0 -400"
+    assert_no_selector "[data-hint='polygon']"
+
+    fill_in "shape_name", with: "Rail south"
+    fill_in "shape_definition", with: "410 74 -2558 -> 300 0 -400"
+    check "shape_extend_end"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    shape = @map.coord_shapes.sole
+    assert_equal "vector", shape.kind
+    assert_equal [410, 74, -2558], shape.geometry["start"]
+    assert_equal [300, 0, -400], shape.geometry["direction"]
+    assert shape.extend_end
+    assert_empty console_errors
+  end
+
+  test "an area can be left open as a path instead" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    find("#new-shape").click
+
+    select "Area or path", from: "shape_kind"
+    assert_selector ".shape-polygon-options:not(.hidden)"
+
+    fill_in "shape_name", with: "Old road"
+    # Space separated, straight out of the game
+    fill_in "shape_definition", with: "0 70 0\n500 70 -200"
+    uncheck "shape_closed"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    shape = @map.coord_shapes.sole
+    assert_equal "polygon", shape.kind
+    assert_not shape.closed, "two points only make a path, not an area"
+    assert_equal [[0, 70, 0], [500, 70, -200]], shape.geometry["points"]
+    assert_selector "#shape-list .point-row", text: "path · 2 points"
+  end
+
+  test "the coordinates readout follows what is typed" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_selector "#coord-readout", text: "100 70 -200"
+
+    fill_in "x", with: "1234"
+    assert_selector "#coord-readout", text: "1234 70 -200"
+
+    fill_in "y", with: ""
+    assert_selector "#coord-readout", text: "1234 ~ -200"
+
+    # And it is there for a point that has not been saved yet
+    page.execute_script("window.Point.new({ h: 42, v: -84 })")
+    assert_selector "#coord-readout", text: "42 ~ -84"
+  end
+
+  test "a shape the server cannot read says why" do
+    visit coord_map_path(@map)
+
+    find("#new-shape").click
+    select "Area or path", from: "shape_kind"
+    fill_in "shape_definition", with: "0,0
+1,1"
+    find("#shape-form button[type=submit]").click
+
+    assert_selector ".toast-error", text: "at least three points"
+    # The form comes back rather than losing what was typed
+    assert_selector ".modal-wrapper.show #shape-form"
+    assert_equal "0,0
+1,1", find("#shape_definition").value
+    assert_empty @map.coord_shapes
+  end
+
+  test "the nether can be laid over the overworld at eight to one" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    select "Test Nether (nether)", from: "setting-overlay"
+    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+
+    assert_equal 8, page.evaluate_script("window.Overlay.factor")
+    assert_equal 800, page.evaluate_script("window.Overlay.points[0].x")
+    assert_equal(-1600, page.evaluate_script("window.Overlay.points[0].z"))
+    assert_equal 64, page.evaluate_script("window.Overlay.points[0].y"), "height does not scale"
+    assert_text "1 point from Test Nether, at ×8, worked out from the dimensions — nether into overworld"
+
+    # It is only shown, never mixed in with this map's own points
+    assert_equal 2, page.evaluate_script("window.Point.points.length")
+
+    # And it survives a reload
+    visit coord_map_path(@map)
+    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+    assert_equal 800, page.evaluate_script("window.Overlay.points[0].x")
+
+    find(".map-tool[data-panel='#map-settings']").click
+    select "None", from: "setting-overlay"
+    assert_equal 0, page.evaluate_script("window.Overlay.points.length")
+    assert_empty console_errors
+  end
+
+  test "the overlay scale can be set by hand when the dimensions are wrong" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    # No overlay, nothing to scale
+    assert_selector "#overlay-scale-field.hidden", visible: :all
+
+    select "Test Nether (nether)", from: "setting-overlay"
+    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+    assert_selector "#overlay-scale-field:not(.hidden)"
+    assert_equal 8, page.evaluate_script("window.Overlay.factor")
+
+    select "×1 — use the coordinates as they are", from: "setting-overlay-scale"
+    assert_equal 1, page.evaluate_script("window.Overlay.factor")
+    assert_equal 100, page.evaluate_script("window.Overlay.points[0].x"), "shown where it says it is"
+    assert_text "at the same coordinates, chosen by hand"
+    # The suggestion is still there to go back to
+    assert_equal 8, page.evaluate_script("window.Overlay.autoFactor")
+
+    # And the choice survives a reload
+    visit coord_map_path(@map)
+    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+    assert_equal 1, page.evaluate_script("window.Overlay.factor")
+
+    # Going back to automatic restores the dimensions' answer
+    find(".map-tool[data-panel='#map-settings']").click
+    select "Work it out from the dimensions", from: "setting-overlay-scale"
+    assert_equal 8, page.evaluate_script("window.Overlay.factor")
+    assert_empty console_errors
+  end
+
+  test "picking a different map forgets the scale chosen for the last one" do
+    other = CoordMap.create!(name: "Test Other", dimension: "nether", axes: "xyz")
+    other.coord_points.create!(x: 10, y: 64, z: -20, name: "Elsewhere", color: "#0f0", shape: :circle)
+
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    select "Test Nether (nether)", from: "setting-overlay"
+    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+    select "×1 — use the coordinates as they are", from: "setting-overlay-scale"
+    assert_equal 1, page.evaluate_script("window.Overlay.factor")
+
+    select "Test Other (nether)", from: "setting-overlay"
+    wait_until { page.evaluate_script("window.Overlay.source.friendly_url") == other.friendly_url }
+    assert_equal 8, page.evaluate_script("window.Overlay.factor"), "a scale set for one map is not carried to the next"
+    assert_equal "", page.evaluate_script("document.querySelector('#setting-overlay-scale').value")
+  end
+
+  private
+
+  def console_errors
+    page.driver.browser.logs.get(:browser).select { |entry| entry.level == "SEVERE" }.map(&:message)
+  rescue StandardError
+    []
+  end
+end

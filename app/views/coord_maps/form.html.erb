@@ -5,6 +5,24 @@
       <%= f.text_field :name, class: "form-control" %>
     </div>
 
+    <div class="field">
+      <%= f.label :axes, "Coordinates" %> </br>
+      <%= f.select :axes,
+            options_for_select([
+              ["X / Z  (flat, Minecraft top-down)", "xz"],
+              ["X / Y  (flat)", "xy"],
+              ["X / Z + Y height", "xyz"],
+            ], @map.axes),
+            {}, class: "form-control" %>
+    </div>
+
+    <div class="field">
+      <%= f.label :dimension %> </br>
+      <%= f.select :dimension,
+            options_for_select(CoordMap::DIMENSIONS.map { |d| [d.humanize, d] }, @map.dimension),
+            { include_blank: "None" }, class: "form-control" %>
+    </div>
+
     <div class="actions">
       <%= f.submit "Save Map", class: :btn %>
     </div>

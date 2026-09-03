@@ -8,6 +8,12 @@ class CoordMapsController < ApplicationController
     @map = CoordMap.find_by!(friendly_url: params[:id])
   end
 
+  # Everything the canvas needs, used to resync after a failed write and to
+  # lay one map over another.
+  def state
+    render json: MapChannel.payload(CoordMap.find_by!(friendly_url: params[:id]))
+  end
+
   def new
     @map = CoordMap.new
 
@@ -43,6 +49,6 @@ class CoordMapsController < ApplicationController
   private
 
   def map_params
-    params.require(:coord_map).permit(:name)
+    params.require(:coord_map).permit(:name, :axes, :dimension)
   end
 end

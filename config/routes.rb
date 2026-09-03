@@ -9,7 +9,9 @@ Rails.application.routes.draw do
   resources :blogs
 
   resources :coord_maps, path: :map do
+    get :state, on: :member
     resources :coord_points
+    resources :coord_shapes
   end
 
   resources :lists do
