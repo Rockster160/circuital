@@ -189,27 +189,26 @@ export default class Overlay {
 
 // Both sets of coordinates: where it lands here, and where it really is
 function drawLabel(map, ctx, point) {
-  const x = 6 + point.clientX();
-  const y = point.clientY();
-
   ctx.fillStyle = Settings.colors.label;
   ctx.textAlign = "left";
 
-  if (point.name) {
-    ctx.font = "11px Arial";
-    ctx.fillText(point.name, x, y + 4);
-  }
+  map.upright(ctx, point.clientX(), point.clientY(), (x, y) => {
+    if (point.name) {
+      ctx.font = "11px Arial";
+      ctx.fillText(point.name, x + 6, y + 4);
+    }
 
-  ctx.font = "9px Arial";
-  ctx.fillText(point.coordsText(), x, y + (point.name ? 15 : 4));
-  ctx.fillText(
-    `${point.overlay.name}: ${point.overlay.original
-      .filter((value) => value !== null && value !== undefined)
-      .map((value) => Math.round(value))
-      .join(", ")}`,
-    x,
-    y + (point.name ? 25 : 14),
-  );
+    ctx.font = "9px Arial";
+    ctx.fillText(point.coordsText(), x + 6, y + (point.name ? 15 : 4));
+    ctx.fillText(
+      `${point.overlay.name}: ${point.overlay.original
+        .filter((value) => value !== null && value !== undefined)
+        .map((value) => Math.round(value))
+        .join(", ")}`,
+      x + 6,
+      y + (point.name ? 25 : 14),
+    );
+  });
 }
 
 function convert(value, factor) {

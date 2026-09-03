@@ -10,7 +10,23 @@ const MARGIN = 20;
 // what that end means comes from the plane - north from above, up from the side
 const NORTH = "#d9534f";
 
-// A dial in the top corner, out of the way of the toolbar and the panels.
+export function compassCentre() {
+  const map = Map.instance;
+
+  return [map.width - MARGIN - LABEL_REACH, MARGIN + LABEL_REACH];
+}
+
+export function compassContains(sx, sy) {
+  if (!Settings.get("compass")) {
+    return false;
+  }
+  const [cx, cy] = compassCentre();
+
+  return Math.hypot(sx - cx, sy - cy) <= LABEL_REACH;
+}
+
+// A dial in the top corner, out of the way of the toolbar and the panels. It
+// turns with the map, so it always says where north actually is.
 export default function drawCompass() {
   if (!Settings.get("compass")) {
     return;
@@ -20,8 +36,10 @@ export default function drawCompass() {
   const ctx = map.ctx;
   const colors = Settings.colors;
   const bearings = map.bearings();
-  const cx = map.width - MARGIN - LABEL_REACH;
-  const cy = MARGIN + LABEL_REACH;
+  const [cx, cy] = compassCentre();
+  const [cos, sin] = [Math.cos(map.rotation), Math.sin(map.rotation)];
+  // Somewhere on the dial, allowing for however far it has been turned
+  const at = (dx, dy) => [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
 
   ctx.save();
 
@@ -35,26 +53,27 @@ export default function drawCompass() {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  needle(ctx, cx, cy, -NEEDLE, NORTH);
-  needle(ctx, cx, cy, NEEDLE, colors.axis);
+  needle(ctx, at, -NEEDLE, NORTH);
+  needle(ctx, at, NEEDLE, colors.axis);
 
+  // The letters travel round the dial but stay the right way up
   ctx.fillStyle = colors.label;
   ctx.font = "10px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(bearings.top, cx, cy - LABEL_REACH);
-  ctx.fillText(bearings.bottom, cx, cy + LABEL_REACH);
-  ctx.fillText(bearings.right, cx + LABEL_REACH, cy);
-  ctx.fillText(bearings.left, cx - LABEL_REACH, cy);
+  ctx.fillText(bearings.top, ...at(0, -LABEL_REACH));
+  ctx.fillText(bearings.bottom, ...at(0, LABEL_REACH));
+  ctx.fillText(bearings.right, ...at(LABEL_REACH, 0));
+  ctx.fillText(bearings.left, ...at(-LABEL_REACH, 0));
 
   ctx.restore();
 }
 
-function needle(ctx, cx, cy, reach, color) {
+function needle(ctx, at, reach, color) {
   ctx.beginPath();
-  ctx.moveTo(cx, cy + reach);
-  ctx.lineTo(cx + 4.5, cy);
-  ctx.lineTo(cx - 4.5, cy);
+  ctx.moveTo(...at(0, reach));
+  ctx.lineTo(...at(4.5, 0));
+  ctx.lineTo(...at(-4.5, 0));
   ctx.closePath();
   ctx.fillStyle = color;
   ctx.fill();

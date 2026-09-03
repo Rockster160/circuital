@@ -77,6 +77,14 @@
     <% end %>
 
     <div class="field">
+      <label for="setting-grid-step">Grid lines</label>
+      <select id="setting-grid-step" class="form-control">
+        <option value="decimal">Decimal &mdash; 1, 5, 10, 50&hellip;</option>
+        <option value="chunks">Chunks &mdash; 16, 32, 64, 512&hellip;</option>
+      </select>
+    </div>
+
+    <div class="field">
       <label for="setting-theme">Theme</label>
       <select id="setting-theme" class="form-control">
         <option value="dark">Dark</option>
@@ -132,6 +140,8 @@
     <dl class="legend-keys">
       <dt>Drag</dt><dd>Pan the map</dd>
       <dt>Wheel</dt><dd>Zoom to the cursor</dd>
+      <dt>cmd + drag</dt><dd>Turn the map</dd>
+      <dt>cmd + click rose</dt><dd>Put north back up</dd>
       <dt>Click point</dt><dd>Edit it, and its connections</dd>
       <dt>Drag point</dt><dd>Move it</dd>
       <dt>Right click</dt><dd>New point here</dd>

@@ -226,10 +226,8 @@ export default class Shape {
       if (!place) {
         return;
       }
-      ctx.fillText(
-        coordsLabel(coords),
-        this.map.fx(place[0]) + 5,
-        this.map.fv(place[1]) - 4,
+      this.map.upright(ctx, this.map.fx(place[0]), this.map.fv(place[1]), (x, y) =>
+        ctx.fillText(coordsLabel(coords), x + 5, y - 4),
       );
     });
 

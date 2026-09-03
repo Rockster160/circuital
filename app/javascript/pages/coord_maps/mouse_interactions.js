@@ -3,6 +3,7 @@ import Mouse from "pages/coord_maps/mouse";
 import History from "pages/coord_maps/history";
 import Toast from "components/toast";
 import { connectPoints, disconnectPoints } from "pages/coord_maps/actions";
+import { compassContains } from "pages/coord_maps/compass";
 
 let map = null;
 let mouse = null;
@@ -24,7 +25,10 @@ export function addMapListeners(newMap) {
     { passive: false },
   );
 
-  map.canvas.onmouseup = (evt) => (map.dragging = false);
+  map.canvas.onmouseup = (evt) => {
+    map.dragging = false;
+    map.turning = null;
+  };
   map.canvas.onmouseleave = (evt) => {
     map.dragging = false;
     map.hoverX = null;
@@ -35,12 +39,25 @@ export function addMapListeners(newMap) {
     map.hoverX = sx;
     map.hoverY = sy;
 
+    // Turning is measured by how far round the cursor has swept, so that the
+    // map follows the hand rather than the distance dragged
+    if (map.turning) {
+      const canvas = map.canvasPointer(evt);
+      map.setRotation(
+        map.turning.from + map.angleTo(canvas.sx, canvas.sy) - map.turning.grabbed,
+      );
+      return;
+    }
+
     if (!map.dragging) {
       return;
     }
 
-    map.x = map.x - evt.movementX * map.invZoom;
-    map.y = map.y - evt.movementY * map.invZoom;
+    // A drag is felt in canvas directions, which are not the map's own once it
+    // has been turned
+    const [dx, dy] = map.unrotateDelta(evt.movementX, evt.movementY);
+    map.x = map.x - dx * map.invZoom;
+    map.y = map.y - dy * map.invZoom;
     map.persistView();
   };
 }
@@ -54,6 +71,21 @@ document.addEventListener("mousedown", (evt) => {
   if (!map || !map.canvas.contains(evt.target)) {
     return;
   }
+
+  if (evt.metaKey && evt.button === 0) {
+    const canvas = map.canvasPointer(evt);
+
+    // Cmd clicking the rose puts north back up
+    if (compassContains(canvas.sx, canvas.sy)) {
+      map.setRotation(0);
+      Toast.info("North is up again");
+      return;
+    }
+
+    map.turning = { from: map.rotation, grabbed: map.angleTo(canvas.sx, canvas.sy) };
+    return;
+  }
+
   mouse = new Mouse(evt, map);
   map.mouse = mouse;
 
@@ -79,6 +111,9 @@ document.addEventListener("mousedown", (evt) => {
 });
 
 document.addEventListener("mouseup", (evt) => {
+  if (map) {
+    map.turning = null;
+  }
   if (!mouse) {
     return;
   }

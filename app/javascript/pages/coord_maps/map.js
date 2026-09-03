@@ -40,6 +40,8 @@ export default class Map {
     this.mouse = null;
     this.hoverX = null;
     this.hoverY = null;
+    this.rotation = 0;
+    this.turning = null;
     this.measuring = false;
     this.measure = null;
     this.gridSpacing = 1;
@@ -124,6 +126,82 @@ export default class Map {
     return value * this.verticalSign;
   }
 
+  // How far the whole view has been turned, in radians, about the middle of
+  // the canvas. Everything below works in "flat" screen space - the space the
+  // map would occupy if it were not turned - and this is applied on the way
+  // out to the canvas.
+  setRotation(angle) {
+    if (!isFinite(angle)) {
+      return this.rotation;
+    }
+    // Kept in -pi..pi so the number stays readable, and snapped when it is
+    // near enough to straight that the difference is not worth keeping
+    const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
+
+    this.rotation = Math.abs(wrapped) < 1e-6 ? 0 : wrapped;
+    this.persistView();
+
+    return this.rotation;
+  }
+
+  get turned() {
+    return this.rotation !== 0;
+  }
+
+  // Flat screen space to where it actually lands on the canvas, and back
+  rotateScreen(x, y) {
+    return spin(x, y, this.width / 2, this.height / 2, this.rotation);
+  }
+  unrotateScreen(x, y) {
+    return spin(x, y, this.width / 2, this.height / 2, -this.rotation);
+  }
+
+  // The angle from the middle of the canvas out to a point on it, which is
+  // what a turning drag is measured by
+  angleTo(sx, sy) {
+    return Math.atan2(sy - this.height / 2, sx - this.width / 2);
+  }
+
+  // A drag is felt in canvas directions, so it has to be turned back before it
+  // can be added to a position in flat space
+  unrotateDelta(dx, dy) {
+    const [cos, sin] = [Math.cos(-this.rotation), Math.sin(-this.rotation)];
+
+    return [dx * cos - dy * sin, dx * sin + dy * cos];
+  }
+
+  // Where a world coordinate actually lands on the canvas
+  screen(h, v) {
+    return this.screenAt(h, this.project(v));
+  }
+
+  screenAt(h, projectedV) {
+    return this.rotateScreen(this.fx(h), this.fvp(projectedV));
+  }
+
+  // Text has to stay the right way up while the map underneath is turned
+  upright(ctx, x, y, draw) {
+    if (!this.turned) {
+      return draw(x, y);
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-this.rotation);
+    draw(0, 0);
+    ctx.restore();
+  }
+
+  // Turns the canvas so everything drawn in flat space lands where it should
+  applyRotation(ctx) {
+    if (!this.turned) {
+      return;
+    }
+    ctx.translate(this.width / 2, this.height / 2);
+    ctx.rotate(this.rotation);
+    ctx.translate(-this.width / 2, -this.height / 2);
+  }
+
   static recenter(h, v, zoom) {
     let map = this.instance;
     map.setZoom(zoom || 1);
@@ -162,7 +240,13 @@ export default class Map {
     const spanX = (maxX - minX || 100) * (1 + padding * 2);
     const spanV = (maxV - minV || 100) * (1 + padding * 2);
 
-    const zoom = Math.min(map.width / spanX, map.height / spanV) || 1;
+    // A turned view needs the content's corners to fit, not just its sides
+    const cos = Math.abs(Math.cos(map.rotation));
+    const sin = Math.abs(Math.sin(map.rotation));
+    const across = spanX * cos + spanV * sin;
+    const down = spanX * sin + spanV * cos;
+
+    const zoom = Math.min(map.width / across, map.height / down) || 1;
 
     this.recenter((maxX + minX) / 2, map.unproject((maxV + minV) / 2), zoom);
   }
@@ -180,6 +264,7 @@ export default class Map {
     this.x = view.x;
     this.y = view.y;
     this.setZoom(view.zoom);
+    this.rotation = isFinite(view.rotation) ? view.rotation : 0;
     return true;
   }
 
@@ -190,7 +275,12 @@ export default class Map {
     }
     clearTimeout(this.viewTimer);
     this.viewTimer = setTimeout(
-      () => Settings.saveView({ x: this.x, y: this.y, zoom: this.zoom }),
+      () => Settings.saveView({
+        x: this.x,
+        y: this.y,
+        zoom: this.zoom,
+        rotation: this.rotation,
+      }),
       300,
     );
   }
@@ -215,10 +305,19 @@ export default class Map {
     this.persistView();
   }
 
-  // Canvas coordinates for a mouse event, independent of where the canvas sits
-  pointer(evt) {
+  // Where the mouse actually is on the canvas
+  canvasPointer(evt) {
     const rect = this.canvas.getBoundingClientRect();
+
     return { sx: evt.clientX - rect.left, sy: evt.clientY - rect.top };
+  }
+
+  // ...and the same spot in flat space, which is what the projection uses
+  pointer(evt) {
+    const { sx, sy } = this.canvasPointer(evt);
+    const [fx, fy] = this.unrotateScreen(sx, sy);
+
+    return { sx: fx, sy: fy };
   }
 
   worldAt(evt) {
@@ -266,13 +365,23 @@ export default class Map {
     return (projected - this.y) * this.zoom;
   }
 
+  // In flat space, the region that has to be drawn for the canvas to be
+  // covered. Turning the view puts its corners outside the plain rectangle.
   viewport() {
-    return {
+    const flat = {
       x1: this.x,
       v1: this.y,
       x2: this.x + this.widthFx,
       v2: this.y + this.heightFy,
     };
+    if (!this.turned) {
+      return flat;
+    }
+
+    const reach = Math.hypot(this.widthFx, this.heightFy) / 2;
+    const [cx, cv] = [(flat.x1 + flat.x2) / 2, (flat.v1 + flat.v2) / 2];
+
+    return { x1: cx - reach, v1: cv - reach, x2: cx + reach, v2: cv + reach };
   }
 
   // How many blocks across and down the window currently covers
@@ -338,16 +447,28 @@ export default class Map {
     return path;
   }
 
-  // Round grid spacing - 1, 5 or 10 blocks at whatever power of ten fits
+  // How many blocks between grid lines, aiming for about ten across the view.
+  // Decimal steps read naturally; chunk steps double, so every line lands on a
+  // Minecraft chunk boundary and every sixteenth on a region.
   spacing() {
-    const target = (this.viewport().x2 - this.viewport().x1) / 10;
+    const target = this.widthFx / 10;
+    if (target <= 0 || !isFinite(target)) {
+      return 1;
+    }
+
+    if (Settings.get("gridStep") === "chunks") {
+      return Math.max(1, 2 ** Math.floor(Math.log2(target)));
+    }
+
     const exp = Math.floor(Math.log10(target));
+
     return (
-      [10, 5, 1].map((base) => base * 10 ** exp).find((base) => base <= target) ||
-      1
+      [10, 5, 1].map((base) => base * 10 ** exp).find((base) => base <= target) || 1
     );
   }
 
+  // Drawn straight onto the canvas rather than through the turned context, so
+  // that a line can be clipped to what is actually visible and labelled there.
   drawGrid() {
     const ctx = this.ctx;
     const colors = Settings.colors;
@@ -357,51 +478,105 @@ export default class Map {
 
     const vp = this.viewport();
     const div = (this.gridSpacing = this.spacing());
+    const lines = [];
+
+    for (let h = Math.floor(vp.x1 / div) * div; h < vp.x2 + div; h += div) {
+      const segment = this.clipLine(this.screenAt(h, vp.v1), this.screenAt(h, vp.v2));
+      if (segment) {
+        lines.push({ value: h, vertical: true, segment });
+      }
+    }
+    for (let p = Math.floor(vp.v1 / div) * div; p < vp.v2 + div; p += div) {
+      const segment = this.clipLine(this.screenAt(vp.x1, p), this.screenAt(vp.x2, p));
+      if (segment) {
+        lines.push({ value: this.unproject(p), vertical: false, segment });
+      }
+    }
 
     ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
-    for (let x = Math.floor(vp.x1 / div) * div; x < vp.x2 + div; x += div) {
-      if (x === 0) {
-        continue;
-      }
-      this.drawLine(this.fx(x), 0, this.fx(x), this.height);
-    }
-    // The vertical range is already in projected space, so it is stepped
-    // through directly rather than back through fv
-    for (let v = Math.floor(vp.v1 / div) * div; v < vp.v2 + div; v += div) {
-      if (v === 0) {
-        continue;
-      }
-      this.drawLine(0, this.fvp(v), this.width, this.fvp(v));
-    }
+    lines.filter(({ value }) => value !== 0).forEach(({ segment }) => this.drawLine(...segment));
 
     ctx.strokeStyle = colors.axis;
     ctx.lineWidth = 2;
-    this.drawLine(this.fx(0), 0, this.fx(0), this.height);
-    this.drawLine(0, this.fvp(0), this.width, this.fvp(0));
+    lines.filter(({ value }) => value === 0).forEach(({ segment }) => this.drawLine(...segment));
 
     if (Settings.get("gridLabels")) {
-      this.drawGridLabels(div, vp, colors);
+      this.drawGridLabels(lines, colors);
     }
   }
 
-  // Coordinates down the left edge and along the top, so you can read a
-  // position off the grid without hunting for the origin
-  drawGridLabels(div, vp, colors) {
+  // Coordinates written where each line comes onto the screen, so a position
+  // can be read off the grid without hunting for the origin
+  drawGridLabels(lines, colors) {
     const ctx = this.ctx;
+
     ctx.fillStyle = colors.label;
     ctx.globalAlpha = 0.55;
     ctx.font = "10px Arial";
-
     ctx.textAlign = "left";
-    for (let x = Math.floor(vp.x1 / div) * div; x < vp.x2 + div; x += div) {
-      ctx.fillText(Math.round(x).toLocaleString(), this.fx(x) + 3, 11);
-    }
-    for (let v = Math.floor(vp.v1 / div) * div; v < vp.v2 + div; v += div) {
-      ctx.fillText(Math.round(this.unproject(v)).toLocaleString(), 3, this.fvp(v) - 3);
-    }
+
+    // Turning the view can bring both families of lines in through the same
+    // edge, so anything that would land on top of a label already written is
+    // left off rather than stacked up
+    const placed = [];
+
+    lines.forEach(({ value, vertical, segment }) => {
+      const [x1, y1, x2, y2] = segment;
+      // The end of the visible run nearest the top, or the left, of the canvas
+      const first = vertical ? y1 <= y2 : x1 <= x2;
+      const [ax, ay] = first ? [x1, y1] : [x2, y2];
+
+      if (placed.some(([px, py]) => Math.abs(px - ax) < 40 && Math.abs(py - ay) < 14)) {
+        return;
+      }
+      placed.push([ax, ay]);
+
+      // Straight on, which axis a number belongs to is obvious from the edge
+      // it is written on. Turned, both families can arrive at the same edge,
+      // so they have to say which they are.
+      const number = Math.round(value).toLocaleString();
+      const axis = vertical ? this.horizontalAxis : this.verticalAxis;
+
+      ctx.fillText(this.turned ? `${axis} ${number}` : number, ax + 3, ay + 11);
+    });
 
     ctx.globalAlpha = 1;
+  }
+
+  // The part of a line that is actually on the canvas, or nothing
+  clipLine([x1, y1], [x2, y2]) {
+    let [t0, t1] = [0, 1];
+    const [dx, dy] = [x2 - x1, y2 - y1];
+    const edges = [
+      [-dx, x1],
+      [dx, this.width - x1],
+      [-dy, y1],
+      [dy, this.height - y1],
+    ];
+
+    for (const [p, q] of edges) {
+      if (p === 0) {
+        if (q < 0) {
+          return null;
+        }
+        continue;
+      }
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) {
+          return null;
+        }
+        t0 = Math.max(t0, r);
+      } else {
+        if (r < t0) {
+          return null;
+        }
+        t1 = Math.min(t1, r);
+      }
+    }
+
+    return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
   }
 
   // The line being dragged out to make a connection, and the measuring tape
@@ -419,4 +594,15 @@ export default class Map {
       );
     }
   }
+}
+
+// Turn a point about a centre
+function spin(x, y, cx, cy, angle) {
+  if (angle === 0) {
+    return [x, y];
+  }
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const [dx, dy] = [x - cx, y - cy];
+
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
 }

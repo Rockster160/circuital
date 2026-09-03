@@ -205,6 +205,7 @@ function bindSettings() {
     // are thousands - so the view is refitted rather than left off screen
     Map.constrain();
   });
+  on("#setting-grid-step", "change", (evt) => Settings.set("gridStep", evt.target.value));
   on("#setting-theme", "change", (evt) => Settings.applyTheme(evt.target.value));
   on("#setting-background", "input", (evt) => Settings.setColor("background", evt.target.value));
   on("#setting-grid", "input", (evt) => Settings.setColor("grid", evt.target.value));
@@ -235,6 +236,7 @@ function syncSettingsInputs() {
   const set = (selector, prop, value) => (document.querySelector(selector)[prop] = value);
 
   set("#setting-plane", "value", map.plane);
+  set("#setting-grid-step", "value", values.gridStep);
   set("#setting-theme", "value", values.theme);
   set("#setting-background", "value", values.background);
   set("#setting-grid", "value", values.grid);

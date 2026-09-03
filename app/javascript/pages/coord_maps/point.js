@@ -366,7 +366,8 @@ export default class Point {
   // being drawn over the middle of the map.
   static edgeMarker(point) {
     const map = Map.instance;
-    const [sx, sy] = [point.clientX(), point.clientY()];
+    // Where it actually lands on the canvas, however the view is turned
+    const [sx, sy] = map.screen(point.h, point.v);
     if (sx >= 0 && sx <= map.width && sy >= 0 && sy <= map.height) {
       return null;
     }
@@ -535,25 +536,25 @@ export default class Point {
 
   drawLabel() {
     const ctx = this.map.ctx;
-    const x = 6 + this.clientX();
-    const y = this.clientY();
     const alpha = ctx.globalAlpha;
 
     ctx.fillStyle = Settings.colors.label;
     ctx.textAlign = "left";
 
-    if (this.name) {
-      ctx.font = "11px Arial";
-      ctx.fillText(this.name, x, y + 4);
-    }
+    this.map.upright(ctx, this.clientX(), this.clientY(), (x, y) => {
+      if (this.name) {
+        ctx.font = "11px Arial";
+        ctx.fillText(this.name, x + 6, y + 4);
+      }
 
-    // Coordinates sit under the name, quieter than it
-    if (Settings.get("coords")) {
-      ctx.font = "9px Arial";
-      ctx.globalAlpha = alpha * 0.65;
-      ctx.fillText(this.coordsText(), x, y + (this.name ? 15 : 4));
-      ctx.globalAlpha = alpha;
-    }
+      // Coordinates sit under the name, quieter than it
+      if (Settings.get("coords")) {
+        ctx.font = "9px Arial";
+        ctx.globalAlpha = alpha * 0.65;
+        ctx.fillText(this.coordsText(), x + 6, y + (this.name ? 15 : 4));
+        ctx.globalAlpha = alpha;
+      }
+    });
   }
 }
 

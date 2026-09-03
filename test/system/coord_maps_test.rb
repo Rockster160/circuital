@@ -22,6 +22,21 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal count, page.evaluate_script("window.Point.points.length")
   end
 
+  # Cmd held down, swept from one spot on the canvas to another
+  def turn_map(from:, to:)
+    page.execute_script(<<~JS, from[0], from[1], to[0], to[1])
+      const [canvas] = [window.map.canvas];
+      const [x1, y1, x2, y2] = arguments;
+      const event = (type, x, y) => canvas.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, button: 0, metaKey: true, clientX: x, clientY: y,
+      }));
+      event("mousedown", x1, y1);
+      event("mousemove", (x1 + x2) / 2, (y1 + y2) / 2);
+      event("mousemove", x2, y2);
+      event("mouseup", x2, y2);
+    JS
+  end
+
   def wait_until(timeout: 5)
     deadline = Time.now + timeout
     sleep 0.05 until yield || Time.now > deadline
@@ -245,6 +260,83 @@ class CoordMapsTest < ApplicationSystemTestCase
     click_button "Connect"
     wait_until { @home.reload.line_to_ids.any? }
     assert_equal [@mine.id], @home.reload.line_to_ids
+  end
+
+  test "cmd dragging turns the map and cmd clicking the rose straightens it" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    assert_equal 0, page.evaluate_script("window.map.rotation")
+
+    # Grab the map to the right of centre and sweep downward
+    turn_map(from: [900, 500], to: [500, 900])
+    assert_operator page.evaluate_script("window.map.rotation").abs, :>, 0.5
+
+    # Points, and the arrows for the ones off screen, follow the turn
+    assert_empty console_errors
+
+    # It survives a reload, since it is kept with the pan and zoom. That write
+    # is held back until the drag settles, so give it that moment.
+    turned = page.evaluate_script("window.map.rotation")
+    sleep 0.5
+    visit coord_map_path(@map)
+    wait_for_points
+    assert_in_delta turned, page.evaluate_script("window.map.rotation"), 0.001
+
+    # Cmd clicking the rose puts north back up
+    page.execute_script(<<~'JS')
+      const [cx, cy] = window.compass.centre();
+      window.map.canvas.dispatchEvent(new MouseEvent("mousedown", {
+        bubbles: true, button: 0, metaKey: true, clientX: cx, clientY: cy,
+      }));
+    JS
+    assert_equal 0, page.evaluate_script("window.map.rotation")
+    assert_selector ".toast", text: "North is up again"
+  end
+
+  test "a plain drag still pans while the map is turned" do
+    visit coord_map_path(@map)
+    wait_for_points
+    page.execute_script("window.map.setRotation(Math.PI / 2)")
+
+    before = page.evaluate_script("[window.map.x, window.map.y]")
+    canvas = find("canvas#coord-map")
+    page.driver.browser.action
+        .move_to(canvas.native, 0, 0)
+        .pointer_down(:left)
+        .move_by(80, 0)
+        .move_by(80, 0)
+        .pointer_up(:left)
+        .perform
+
+    after = page.evaluate_script("[window.map.x, window.map.y]")
+    assert_operator (after[1] - before[1]).abs, :>, 10, "a sideways drag moves the turned map up or down"
+    assert_in_delta before[0], after[0], 5, "and barely at all across"
+    assert_empty console_errors
+  end
+
+  test "the grid can step in chunks instead of tens" do
+    visit coord_map_path(@map)
+    wait_for_points
+    page.execute_script("window.map.setZoom(1); window.map.x = 0; window.map.y = 0")
+
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_equal "decimal", page.evaluate_script("document.querySelector('#setting-grid-step').value")
+    decimal = page.evaluate_script("window.map.spacing()")
+    assert_equal 0, decimal % 10, "decimal steps are round tens"
+
+    select "Chunks — 16, 32, 64, 512…", from: "setting-grid-step"
+    chunks = page.evaluate_script("window.map.spacing()")
+    assert_equal 0, Math.log2(chunks) % 1, "chunk steps are powers of two"
+    assert_equal 0, chunks % 16, "so they land on chunk boundaries"
+
+    # Remembered for this map. The view is refitted on the way back in, so the
+    # step itself will differ - what has to survive is the choice.
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_equal "chunks", page.evaluate_script("document.querySelector('#setting-grid-step').value")
+    assert_equal 0, Math.log2(page.evaluate_script("window.map.spacing()")) % 1
   end
 
   test "the compass says which way the map is facing" do

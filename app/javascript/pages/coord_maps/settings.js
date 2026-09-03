@@ -33,6 +33,7 @@ const DEFAULTS = {
   edgeMarkers: true,
   compass: true,
   gridLabels: true,
+  gridStep: "decimal",
   rememberView: true,
   plane: null,
   overlay: "",

@@ -12,7 +12,7 @@ import Filter from "pages/coord_maps/filter";
 import { initPanels, togglePanel, toggleMeasure, updateScale } from "pages/coord_maps/panels";
 import { initPointForm } from "pages/coord_maps/point_form";
 import { initShapeForm } from "pages/coord_maps/shape_form";
-import drawCompass from "pages/coord_maps/compass";
+import drawCompass, { compassCentre, compassContains } from "pages/coord_maps/compass";
 import { destroyPoint, copyPoint } from "pages/coord_maps/actions";
 import fetchJson from "components/fetchJson";
 
@@ -28,6 +28,7 @@ fullCanvasTick("coord-map", {
     window.Point = Point;
     window.Shape = Shape;
     window.Overlay = Overlay;
+    window.compass = { centre: compassCentre, contains: compassContains };
     window.History = History;
 
     initPanels(map);
@@ -39,31 +40,43 @@ fullCanvasTick("coord-map", {
     Point.onState((data) => Shape.setShapes(data.shapes));
   },
   tick: (canvas, ctx, time) => {
+    // The grid draws itself onto the canvas already turned, so that it can be
+    // clipped and labelled where the lines actually meet the edge
     map.drawGrid();
+
+    ctx.save();
+    map.applyRotation(ctx);
+
     // Shapes are the ground everything else is drawn on, then another map if
     // one is laid underneath, then this map's own points
     Shape.draw();
     Overlay.draw();
     Point.draw();
-    Point.drawEdgeMarkers();
     map.drawOverlays();
 
     drawOrigin();
     drawMeasure();
-    drawCompass();
     drawHover();
+
+    ctx.restore();
+
+    // Fixed to the canvas rather than to the map
+    Point.drawEdgeMarkers();
+    drawCompass();
 
     updateScale(map);
   },
 });
 
 function drawOrigin() {
-  map.ctx.fillStyle = Settings.colors.label;
-  map.ctx.globalAlpha = 0.6;
-  map.ctx.font = "10px Arial";
-  map.ctx.textAlign = "left";
-  map.ctx.fillText("(0,0)", 5 + map.fx(0), 12 + map.fv(0));
-  map.ctx.globalAlpha = 1;
+  const ctx = map.ctx;
+
+  ctx.fillStyle = Settings.colors.label;
+  ctx.globalAlpha = 0.6;
+  ctx.font = "10px Arial";
+  ctx.textAlign = "left";
+  map.upright(ctx, map.fx(0), map.fv(0), (x, y) => ctx.fillText("(0,0)", x + 5, y + 12));
+  ctx.globalAlpha = 1;
 }
 
 // Coordinates under the cursor, with the paired dimension worked out for you
@@ -71,23 +84,27 @@ function drawHover() {
   if (map.hoverX === null || map.hoverY === null) {
     return;
   }
+  const ctx = map.ctx;
   const x = Math.round(map.absX(map.hoverX));
   const v = Math.round(map.absV(map.hoverY));
 
-  map.ctx.fillStyle = Settings.colors.label;
-  map.ctx.font = "11px Arial";
-  map.ctx.textAlign = "left";
-  map.ctx.fillText(`(${x}, ${v})`, 12 + map.hoverX, 6 + map.hoverY);
+  ctx.fillStyle = Settings.colors.label;
+  ctx.font = "11px Arial";
+  ctx.textAlign = "left";
 
-  if (map.pairedDimension) {
-    map.ctx.globalAlpha = 0.6;
-    map.ctx.fillText(
-      `${map.pairedDimension} ${map.convert(x)}, ${map.convert(v)}`,
-      12 + map.hoverX,
-      19 + map.hoverY,
-    );
-    map.ctx.globalAlpha = 1;
-  }
+  map.upright(ctx, map.hoverX, map.hoverY, (lx, ly) => {
+    ctx.fillText(`(${x}, ${v})`, lx + 12, ly + 6);
+
+    if (map.pairedDimension) {
+      ctx.globalAlpha = 0.6;
+      ctx.fillText(
+        `${map.pairedDimension} ${map.convert(x)}, ${map.convert(v)}`,
+        lx + 12,
+        ly + 19,
+      );
+      ctx.globalAlpha = 1;
+    }
+  });
 }
 
 function drawMeasure() {
@@ -119,10 +136,12 @@ function drawMeasure() {
   ctx.fillStyle = Settings.colors.label;
   ctx.font = "12px Arial";
   ctx.textAlign = "center";
-  ctx.fillText(
-    `${distance.toLocaleString()} blocks  (Δ${map.horizontalAxis} ${dh.toLocaleString()}, Δ${map.verticalAxis} ${dv.toLocaleString()})`,
-    (x1 + x2) / 2,
-    (v1 + v2) / 2 - 8,
+  map.upright(ctx, (x1 + x2) / 2, (v1 + v2) / 2, (lx, ly) =>
+    ctx.fillText(
+      `${distance.toLocaleString()} blocks  (Δ${map.horizontalAxis} ${dh.toLocaleString()}, Δ${map.verticalAxis} ${dv.toLocaleString()})`,
+      lx,
+      ly - 8,
+    ),
   );
   ctx.restore();
 }
