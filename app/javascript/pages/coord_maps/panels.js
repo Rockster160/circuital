@@ -322,7 +322,9 @@ function renderShapes() {
   host.innerHTML = "";
 
   const matches = Shape.shapes.filter(
-    (shape) => !query || `${shape.name} ${shape.summary()}`.toLowerCase().includes(query),
+    (shape) =>
+      !query ||
+      `${shape.name} ${shape.notes} ${shape.summary()}`.toLowerCase().includes(query),
   );
 
   if (matches.length === 0) {
@@ -361,6 +363,8 @@ function shapeRow(shape) {
   summary.textContent = shape.summary();
   label.appendChild(summary);
 
+  appendNotes(label, shape.notes);
+
   row.appendChild(label);
   row.appendChild(
     rowActions([
@@ -376,7 +380,7 @@ function matchesQuery(point) {
   if (!query) {
     return true;
   }
-  return [point.name, point.tags.join(" "), point.copyText()]
+  return [point.name, point.tags.join(" "), point.notes, point.copyText()]
     .join(" ")
     .toLowerCase()
     .includes(query);
@@ -411,6 +415,8 @@ function pointRow(point) {
     label.appendChild(tags);
   }
 
+  appendNotes(label, point.notes);
+
   row.appendChild(label);
   row.appendChild(
     rowActions([
@@ -421,6 +427,21 @@ function pointRow(point) {
   );
 
   return row;
+}
+
+// A first line of the notes, so the list is worth scanning. The whole thing is
+// in the form, and the title holds it for a hover.
+function appendNotes(label, notes) {
+  if (!notes || !notes.trim()) {
+    return;
+  }
+  const [first] = notes.trim().split("\n");
+  const note = document.createElement("span");
+
+  note.className = "point-notes";
+  note.textContent = first.length > 60 ? `${first.slice(0, 60)}…` : first;
+  note.title = notes;
+  label.appendChild(note);
 }
 
 function rowActions(actions) {

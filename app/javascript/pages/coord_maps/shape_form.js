@@ -30,6 +30,7 @@ function fill(shape) {
   field("shape_id").value = shape ? shape.id : "";
   field("shape_kind").value = shape ? shape.kind : "polygon";
   field("shape_name").value = shape ? shape.name : "";
+  field("shape_notes").value = shape ? shape.notes : "";
   field("shape_color").value = shape ? shape.color : "#4488ff";
   field("shape_opacity").value = shape ? shape.opacity : 20;
   field("shape_definition").value = shape ? shape.definition : "";
@@ -82,6 +83,7 @@ function submit() {
   const attrs = {
     kind: field("shape_kind").value,
     name: field("shape_name").value,
+    notes: field("shape_notes").value,
     color: field("shape_color").value,
     opacity: opacity(),
     definition: field("shape_definition").value,

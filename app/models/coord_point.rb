@@ -5,6 +5,7 @@
 #  id           :bigint           not null, primary key
 #  color        :text
 #  name         :text
+#  notes        :text
 #  pinned       :boolean          default(FALSE), not null
 #  shape        :integer          default("circle")
 #  tags         :text             default([]), is an Array
@@ -26,6 +27,8 @@
 #
 
 class CoordPoint < ApplicationRecord
+  DEFAULT_COLOR = "#0160FF".freeze
+
   attr_accessor :after_create_attrs
   def after_create_attrs = @after_create_attrs ||= {}
 
@@ -39,6 +42,9 @@ class CoordPoint < ApplicationRecord
 
   validates :x, :color, :shape, presence: true
   validate :vertical_coordinate_present
+  validate :coords_are_readable
+
+  before_validation :apply_defaults
 
 
   after_create { |point| point.update!(after_create_attrs) if after_create_attrs.present? }
@@ -92,6 +98,29 @@ class CoordPoint < ApplicationRecord
     return if public_send(axis).present?
 
     errors.add(axis, "can't be blank")
+  end
+
+  def coords_are_readable
+    return if @coords.blank? || Coordinates.parse(@coords, axes: axes)
+
+    errors.add(:coords, "#{@coords.strip.inspect} needs two or three numbers")
+  end
+
+  def axes
+    coord_map&.axes || "xyz"
+  end
+
+  def apply_defaults
+    self.color = DEFAULT_COLOR if color.blank?
+  end
+
+  # A whole coordinate in one go, so a line pasted out of the game can be sent
+  # without being split up first
+  def coords=(text)
+    @coords = text.to_s
+    parsed = Coordinates.parse(@coords, axes: axes)
+
+    self.x, self.y, self.z = parsed if parsed
   end
 
   # Tags arrive from the form as a single comma separated string

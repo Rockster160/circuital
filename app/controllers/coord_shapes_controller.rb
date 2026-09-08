@@ -47,6 +47,7 @@ class CoordShapesController < ApplicationController
     params.permit(
       :kind,
       :name,
+      :notes,
       :color,
       :opacity,
       :definition,

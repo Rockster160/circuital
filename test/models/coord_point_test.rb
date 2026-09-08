@@ -5,6 +5,7 @@
 #  id           :bigint           not null, primary key
 #  color        :text
 #  name         :text
+#  notes        :text
 #  pinned       :boolean          default(FALSE), not null
 #  shape        :integer          default("circle")
 #  tags         :text             default([]), is an Array

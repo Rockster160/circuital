@@ -2,9 +2,10 @@ import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
 
 const RADIUS = 20;
-const LABEL_REACH = 31;
+const LABEL_REACH = 30;
+const AXIS_REACH = 42;
 const NEEDLE = 14;
-const MARGIN = 20;
+const MARGIN = 16;
 
 // The needle keeps its red end whichever way the map is being looked at, but
 // what that end means comes from the plane - north from above, up from the side
@@ -12,8 +13,9 @@ const NORTH = "#d9534f";
 
 export function compassCentre() {
   const map = Map.instance;
+  const inset = MARGIN + AXIS_REACH + 6;
 
-  return [map.width - MARGIN - LABEL_REACH, MARGIN + LABEL_REACH];
+  return [map.width - inset, inset];
 }
 
 export function compassContains(sx, sy) {
@@ -22,11 +24,12 @@ export function compassContains(sx, sy) {
   }
   const [cx, cy] = compassCentre();
 
-  return Math.hypot(sx - cx, sy - cy) <= LABEL_REACH;
+  return Math.hypot(sx - cx, sy - cy) <= AXIS_REACH;
 }
 
 // A dial in the top corner, out of the way of the toolbar and the panels. It
-// turns with the map, so it always says where north actually is.
+// turns with the map, so it always says where north actually is, and carries
+// the coordinate that grows each way underneath.
 export default function drawCompass() {
   if (!Settings.get("compass")) {
     return;
@@ -35,7 +38,6 @@ export default function drawCompass() {
   const map = Map.instance;
   const ctx = map.ctx;
   const colors = Settings.colors;
-  const bearings = map.bearings();
   const [cx, cy] = compassCentre();
   const [cos, sin] = [Math.cos(map.rotation), Math.sin(map.rotation)];
   // Somewhere on the dial, allowing for however far it has been turned
@@ -56,17 +58,27 @@ export default function drawCompass() {
   needle(ctx, at, -NEEDLE, NORTH);
   needle(ctx, at, NEEDLE, colors.axis);
 
-  // The letters travel round the dial but stay the right way up
+  // The labels travel round the dial but stay the right way up
   ctx.fillStyle = colors.label;
-  ctx.font = "10px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(bearings.top, ...at(0, -LABEL_REACH));
-  ctx.fillText(bearings.bottom, ...at(0, LABEL_REACH));
-  ctx.fillText(bearings.right, ...at(LABEL_REACH, 0));
-  ctx.fillText(bearings.left, ...at(-LABEL_REACH, 0));
+
+  ring(ctx, at, map.bearings(), LABEL_REACH, "10px Arial", 1);
+  ring(ctx, at, map.axisMarks(), AXIS_REACH, "8px Arial", 0.55);
 
   ctx.restore();
+}
+
+function ring(ctx, at, labels, reach, font, alpha) {
+  ctx.font = font;
+  ctx.globalAlpha = alpha;
+
+  ctx.fillText(labels.top, ...at(0, -reach));
+  ctx.fillText(labels.bottom, ...at(0, reach));
+  ctx.fillText(labels.right, ...at(reach, 0));
+  ctx.fillText(labels.left, ...at(-reach, 0));
+
+  ctx.globalAlpha = 1;
 }
 
 function needle(ctx, at, reach, color) {

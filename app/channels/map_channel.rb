@@ -1,4 +1,10 @@
 class MapChannel < ApplicationCable::Channel
+  def self.points_json(map)
+    map.coord_points
+       .includes(:line_tos, :line_froms)
+       .as_json(methods: [:line_to_ids, :line_from_ids])
+  end
+
   def self.payload(map)
     {
       map: {
@@ -8,8 +14,7 @@ class MapChannel < ApplicationCable::Channel
         dimension: map.dimension,
         scale: map.overworld_scale,
       },
-      points: map.coord_points.includes(:line_tos, :line_froms)
-                 .as_json(methods: [:line_to_ids, :line_from_ids]),
+      points: points_json(map),
       shapes: map.coord_shapes.as_json,
     }
   end

@@ -96,11 +96,22 @@ export default class Map {
     return ["x", "y", "z"].find((axis) => !this.plane.includes(axis));
   }
 
-  // Which way each edge of the screen points in the world. North is -z, east
-  // is +x, and in a side view the vertical axis is height rather than a
-  // compass direction at all.
+  // Which way each edge of the screen points, described however the caller
+  // asks. Everything that labels a direction goes through here, so the words
+  // and the axes can never disagree about which side is which.
+  sides(describe) {
+    return {
+      right: describe(this.horizontalAxis, true),
+      left: describe(this.horizontalAxis, false),
+      bottom: describe(this.verticalAxis, this.verticalSign > 0),
+      top: describe(this.verticalAxis, this.verticalSign < 0),
+    };
+  }
+
+  // North is -z and east is +x. In a side view the vertical axis is height,
+  // which is not a compass direction at all.
   bearings() {
-    const label = (axis, positive) => {
+    return this.sides((axis, positive) => {
       if (axis === "x") {
         return positive ? "E" : "W";
       }
@@ -108,14 +119,12 @@ export default class Map {
         return positive ? "S" : "N";
       }
       return positive ? "up" : "down";
-    };
+    });
+  }
 
-    return {
-      right: label(this.horizontalAxis, true),
-      left: label(this.horizontalAxis, false),
-      bottom: label(this.verticalAxis, this.verticalSign > 0),
-      top: label(this.verticalAxis, this.verticalSign < 0),
-    };
+  // The same four directions written as the coordinate that grows that way
+  axisMarks() {
+    return this.sides((axis, positive) => `${positive ? "+" : "-"}${axis.toUpperCase()}`);
   }
 
   // World value to the vertical space the view pans and zooms in, and back

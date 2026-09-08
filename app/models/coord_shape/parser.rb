@@ -13,14 +13,20 @@ class CoordShape
   #   z > -3000
   #   z = 2x + 500
   #
-  # ...or a vector, written as a start point, an arrow, and a direction whose
-  # own length is how far it runs:
+  # ...or a vector, written as a start point, an arrow, and a bearing in
+  # degrees - the same number the game shows for Facing, where 0 is south, 90
+  # is west, 180 is north and -90 is east. It runs forever unless a second
+  # number says how far:
   #
-  #   410 74 -2558 -> 300 0 -400
+  #   410 74 -2558 -> -90
+  #   410 74 -2558 -> -90 500
   class Parser
     NUMBER = /-?\d+(?:\.\d+)?/
     MAGNITUDE = /\d+(?:\.\d+)?/
-    ARROW = /\s*(?:->|=>|→)\s*/
+    # Typed as an arrow, or pasted as one. The ASCII forms come first because
+    # they contain a ">" that the formula reader would otherwise claim.
+    ARROWS = "\u2192\u21A6\u21D2\u21E2\u2794\u279C\u279E\u27F6\u27F9\u27FC"
+    ARROW = /\s*(?:->|=>|[#{ARROWS}])\s*/
 
     CONSTANT = /\A([xyz])\s*=\s*(#{NUMBER})\z/i
     BOUND = /\A([xyz])\s*(>=|<=|>|<)\s*(#{NUMBER})\z/i
@@ -62,47 +68,69 @@ class CoordShape
 
     def parse_vector
       if statements.length > 1
-        errors << "a vector is a single line, like \"0 70 0 -> 300 0 -400\""
+        errors << 'a vector is a single line, like "0 70 0 -> 135"'
       end
 
-      start_text, direction_text = statements.first.split(ARROW, 2)
+      start_text, heading_text = statements.first.split(ARROW, 2)
       start = parse_point(start_text, "the start")
-      direction = parse_direction(direction_text)
+      bearing, length = parse_heading(heading_text)
 
-      { "type" => "vector", "start" => start, "direction" => direction }
+      {
+        "type" => "vector",
+        "start" => start,
+        "bearing" => bearing,
+        "length" => length,
+        "direction" => direction_for(bearing),
+      }
     end
 
-    # A direction says nothing about the axes it leaves out, which for a
-    # direction means "no movement" rather than "unknown"
-    def parse_direction(text)
-      point = parse_point(text, "the direction")
-      return nil if point.nil?
+    # A bearing on its own runs forever; a second number is how far it goes
+    def parse_heading(text)
+      numbers = text.to_s.scan(NUMBER).map(&:to_f)
 
-      if point.all? { |value| value.nil? || value.zero? }
-        errors << "the direction has to point somewhere"
+      case numbers.length
+      when 1
+        [wrap(numbers[0]), nil]
+      when 2
+        errors << "how far it runs has to be more than zero" unless numbers[1].positive?
+        [wrap(numbers[0]), numbers[1].positive? ? numbers[1] : nil]
+      else
+        errors << 'needs a bearing in degrees, like "-> 135", and optionally how far it runs'
+        [nil, nil]
+      end
+    end
+
+    # Half a turn either way, so the number reads the way the game writes it
+    def wrap(degrees)
+      ((degrees + 180) % 360) - 180
+    end
+
+    # The game measures its bearings from south, turning towards west
+    def direction_for(bearing)
+      return nil if bearing.nil?
+
+      unless axes.include?("z")
+        errors << "a bearing needs a map that uses Z"
+        return nil
       end
 
-      point.map { |value| value || 0.0 }
+      radians = bearing * Math::PI / 180
+
+      # Rounded because a right angle should come out as a clean 1 or 0, and
+      # nudged off -0.0 which is only confusing to read
+      [-Math.sin(radians), 0.0, Math.cos(radians)].map { |value| value.round(10) + 0.0 }
     end
 
     def parse_points
       { "type" => "points", "points" => statements.filter_map { |line| parse_point(line) } }
     end
 
-    # Separators are ignored entirely, so a line copied straight out of the
-    # game - "1245 70 -3278", or even "-1510.0 / 70.0 / -7777.0" - works
     def parse_point(line, label = nil)
-      numbers = line.to_s.scan(NUMBER).map(&:to_f)
+      point = Coordinates.parse(line, axes: axes)
+      return point if point
 
-      case numbers.length
-      when 3 then numbers
-      # Two numbers are the pair the map is built around - x and z for a
-      # Minecraft map, x and y for a flat one
-      when 2 then axes == "xy" ? [numbers[0], numbers[1], nil] : [numbers[0], nil, numbers[1]]
-      else
-        errors << "#{label || line.to_s.strip.inspect} needs two or three numbers"
-        nil
-      end
+      errors << "#{label || line.to_s.strip.inspect} needs two or three numbers"
+      nil
     end
 
     def parse_formula

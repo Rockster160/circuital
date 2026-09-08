@@ -24,6 +24,7 @@ export default class Point {
     shape,
     pinned,
     tags,
+    notes,
     line_to_ids,
     line_from_ids,
   }) {
@@ -39,6 +40,7 @@ export default class Point {
     this.shape = shape || "circle";
     this.pinned = !!pinned;
     this.tags = tags || [];
+    this.notes = notes || "";
     this.line_to_ids = line_to_ids || [];
     this.line_from_ids = line_from_ids || [];
 
@@ -153,6 +155,7 @@ export default class Point {
     shape,
     pinned,
     tags,
+    notes,
     connect_from_id,
     form = true,
   }) {
@@ -182,6 +185,7 @@ export default class Point {
     field("input#color").value = color || "#0160FF";
     field("input#name").value = name || "";
     field("input#tags").value = (tags || []).join(", ");
+    field("textarea#notes").value = notes || "";
     field("input#pinned").checked = !!pinned;
     field("select#shape").value = shape || "circle";
     field("input#connect_from_id").value = connect_from_id || null;
@@ -429,6 +433,7 @@ export default class Point {
       shape: this.shape,
       pinned: this.pinned,
       tags: this.tags.join(","),
+      notes: this.notes,
     };
   }
 

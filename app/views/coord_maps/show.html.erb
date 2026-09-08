@@ -213,6 +213,12 @@
       <div class="tag-suggestions" id="tag-suggestions"></div>
     </div>
 
+    <div class="field">
+      <%= label_tag :notes %>
+      <%= text_area_tag :notes, nil, class: "form-control", rows: 3,
+            placeholder: "anything worth remembering about this place" %>
+    </div>
+
     <label class="check"><%= check_box_tag :pinned %> Always draw on top</label>
 
     <div class="point-meta">
@@ -291,16 +297,19 @@
 
       <div class="field-hint" data-hint="vector">
         <p>
-          A start point, an arrow, and a direction. The direction's own length is
-          how far it runs — this one goes 300 east and 400 north from the gate:
+          A start point, an arrow, and a bearing in degrees — the same number
+          the game shows for <b>Facing</b>. 0 is south, 90 west, ±180 north,
+          −90 east. It runs off the edge of the map:
         </p>
-        <pre>410 74 -2558 -> 300 0 -400</pre>
+        <pre>410 74 -2558 -&gt; -90</pre>
         <p>
-          Tick <b>Run past the end</b> to carry on to the edge of the map instead
-          of stopping. Or describe the line rather than plotting it:
+          <code>-&gt;</code>, <code>=&gt;</code> and <code>→</code> all work as
+          the arrow. Add a second number to stop it after that many blocks:
         </p>
+        <pre>410 74 -2558 -&gt; -90 500</pre>
+        <p>Or describe the line rather than plotting it:</p>
         <pre>x = 1200
-z > -3000
+z &gt; -3000
 z &lt; 500</pre>
         <p>...which is the line X&nbsp;=&nbsp;1200, drawn only between those two
         Z values. Leave the bounds off and it runs forever. Slopes work too:</p>
@@ -334,9 +343,15 @@ z &lt; 500</pre>
       <label class="check"><input type="checkbox" id="shape_show_coords"> Label each corner with its coordinates</label>
     </div>
 
+    <div class="field">
+      <label for="shape_notes">Notes</label>
+      <textarea id="shape_notes" class="form-control" rows="3"
+                placeholder="anything worth remembering about this shape"></textarea>
+    </div>
+
     <div class="shape-extends">
-      <label class="check"><input type="checkbox" id="shape_extend_start"> Run back past the start</label>
-      <label class="check"><input type="checkbox" id="shape_extend_end"> Run past the end</label>
+      <label class="check"><input type="checkbox" id="shape_extend_start"> Run back past the start as well</label>
+      <label class="check"><input type="checkbox" id="shape_extend_end"> Carry on past the length given</label>
     </div>
 
     <div class="actions justify-between">

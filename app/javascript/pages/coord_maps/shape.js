@@ -20,6 +20,7 @@ export default class Shape {
     this.id = attrs.id;
     this.kind = attrs.kind || "polygon";
     this.name = attrs.name || "";
+    this.notes = attrs.notes || "";
     this.color = attrs.color || "#4488ff";
     this.opacity = attrs.opacity === undefined ? 20 : attrs.opacity;
     this.definition = attrs.definition || "";
@@ -83,6 +84,7 @@ export default class Shape {
     return {
       kind: this.kind,
       name: this.name,
+      notes: this.notes,
       color: this.color,
       opacity: this.opacity,
       definition: this.definition,
@@ -234,27 +236,40 @@ export default class Shape {
     ctx.restore();
   }
 
-  // A start, and a direction whose own length is how far it runs - unless it
-  // has been told to carry on past either end.
+  // A start, a heading, and how far it runs. Without a length it simply
+  // carries on off the edge of the view.
   vectorSegment() {
+    if (!this.geometry.direction) {
+      return null;
+    }
     const start = this.toPlane(this.geometry.start);
     const delta = this.toPlaneDelta(this.geometry.direction);
+    // A heading with nothing to say about this plane - due south seen from
+    // the south is a point, not a line
     if (!start || (delta[0] === 0 && delta[1] === 0)) {
       return null;
     }
 
     const reach = (this.map.widthFx + this.map.heightFy) * 2;
+    const length = this.geometry.length;
     let from = start;
-    let to = [start[0] + delta[0], start[1] + delta[1]];
+    let to = length
+      ? [start[0] + delta[0] * length, start[1] + delta[1] * length]
+      : pushOut(start, [start[0] + delta[0], start[1] + delta[1]], reach);
 
-    if (this.extend_end) {
-      to = pushOut(from, to, reach);
+    if (length && this.extend_end) {
+      to = pushOut(start, to, reach);
     }
     if (this.extend_start) {
-      from = pushOut(to, from, reach);
+      from = pushOut(to, start, reach);
     }
 
     return [from, to];
+  }
+
+  // Only a vector that actually stops somewhere has an end to point at
+  get vectorStops() {
+    return !!this.geometry.length && !this.extend_end;
   }
 
   drawVector(ctx) {
@@ -277,7 +292,7 @@ export default class Shape {
     ctx.stroke();
 
     // An arrow head says which way it points, unless that end runs off forever
-    if (!this.extend_end) {
+    if (this.vectorStops) {
       drawArrowHead(ctx, x1, y1, x2, y2, this.color);
     }
   }

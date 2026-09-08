@@ -14,6 +14,7 @@
 #  geometry     :jsonb
 #  kind         :integer          default("polygon"), not null
 #  name         :text
+#  notes        :text
 #  opacity      :integer          default(20), not null
 #  radius       :float
 #  show_coords  :boolean          default(FALSE), not null
@@ -91,7 +92,7 @@ class CoordShape < ApplicationRecord
       end
     when "vector"
       unless formula? || vector_geometry?
-        errors.add(:definition, 'needs a start and a direction, like "0 70 0 -> 300 0 -400", or a formula')
+        errors.add(:definition, 'needs a start and a bearing, like "0 70 0 -> 135", or a formula')
       end
     end
   end

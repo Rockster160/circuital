@@ -14,6 +14,7 @@
 #  geometry     :jsonb
 #  kind         :integer          default("polygon"), not null
 #  name         :text
+#  notes        :text
 #  opacity      :integer          default(20), not null
 #  radius       :float
 #  show_coords  :boolean          default(FALSE), not null
@@ -62,31 +63,88 @@ class CoordShapeTest < ActiveSupport::TestCase
     assert_equal [[1245, 70, -3278], [1173, nil, -3385], [-1510, 70, -7777]], shape.geometry["points"]
   end
 
-  test "a vector is a start point and a direction" do
-    shape = build(kind: :vector, definition: "410 74 -2558 -> 300 0 -400")
+  test "a vector is a start point and a bearing, running forever by default" do
+    shape = build(kind: :vector, definition: "410 74 -2558 -> -90")
 
     assert shape.valid?, shape.errors.full_messages.inspect
     assert shape.vector_geometry?
     assert_equal [410, 74, -2558], shape.geometry["start"]
-    assert_equal [300, 0, -400], shape.geometry["direction"]
+    assert_equal(-90, shape.geometry["bearing"])
+    assert_nil shape.geometry["length"], "no length means it does not stop"
   end
 
-  test "a vector direction fills in the axes it leaves out as no movement" do
-    shape = build(kind: :vector, definition: "410 -2558 => 300 -400")
+  test "a bearing follows the game: zero south, ninety west, half a turn north" do
+    headings = {
+      0 => [0, 0, 1],      # south is +z
+      90 => [-1, 0, 0],    # west is -x
+      180 => [0, 0, -1],   # north is -z
+      -90 => [1, 0, 0],    # east is +x
+    }
 
-    assert shape.valid?
-    assert_equal [410, nil, -2558], shape.geometry["start"]
-    assert_equal [300, 0, -400], shape.geometry["direction"], "the missing axis is zero, not unknown"
+    headings.each do |bearing, direction|
+      shape = build(kind: :vector, definition: "0 70 0 -> #{bearing}")
+
+      assert shape.valid?, "#{bearing}: #{shape.errors.full_messages.inspect}"
+      shape.geometry["direction"].zip(direction).each do |actual, expected|
+        assert_in_delta expected, actual, 0.0001, "#{bearing} should face #{direction.inspect}"
+      end
+    end
   end
 
-  test "a vector has to actually point somewhere, and be a single line" do
-    nowhere = build(kind: :vector, definition: "410 74 -2558 -> 0 0 0")
-    assert_not nowhere.valid?
-    assert_match(/point somewhere/, nowhere.errors.full_messages.join)
+  test "a bearing past half a turn is written the way the game writes it" do
+    assert_equal(-90, build(kind: :vector, definition: "0 70 0 -> 270").tap(&:valid?).geometry["bearing"])
+    assert_equal 45, build(kind: :vector, definition: "0 70 0 -> 405").tap(&:valid?).geometry["bearing"]
+  end
 
-    crowded = build(kind: :vector, definition: "0 70 0 -> 1 0 1\n0 70 0 -> 1 0 -1")
+  test "any of the usual arrows will do, typed or pasted" do
+    ["->", "=>", "-->", "→", "↦", "⇒", "⇢",
+     "➔", "➜", "➞", "⟶", "⟹", "⟼"].each do |arrow|
+      shape = build(kind: :vector, definition: "410 74 -2558 #{arrow} -90 500")
+
+      assert shape.valid?, "#{arrow}: #{shape.errors.full_messages.inspect}"
+      assert_equal(-90, shape.geometry["bearing"], arrow)
+      assert_equal 500, shape.geometry["length"], arrow
+    end
+  end
+
+  test "a greater-than bound is still a bound and not an arrow" do
+    shape = build(kind: :vector, definition: "x = 1200\nz >= -3000")
+
+    assert shape.valid?, shape.errors.full_messages.inspect
+    assert shape.formula?, "the > in a bound must not be read as an arrow"
+  end
+
+  test "a second number is how far the vector runs" do
+    shape = build(kind: :vector, definition: "410 74 -2558 -> -90 500")
+
+    assert shape.valid?, shape.errors.full_messages.inspect
+    assert_equal 500, shape.geometry["length"]
+    assert_in_delta 1, shape.geometry["direction"][0], 0.0001, "the direction stays a unit heading"
+  end
+
+  test "a vector needs a bearing it can read, and only one line" do
+    ["0 70 0 ->", "0 70 0 -> 1 2 3", "0 70 0 -> east"].each do |definition|
+      shape = build(kind: :vector, definition:)
+
+      assert_not shape.valid?, definition
+      assert_match(/bearing in degrees/, shape.errors.full_messages.join, definition)
+    end
+
+    short = build(kind: :vector, definition: "0 70 0 -> 90 0")
+    assert_not short.valid?
+    assert_match(/more than zero/, short.errors.full_messages.join)
+
+    crowded = build(kind: :vector, definition: "0 70 0 -> 90\n0 70 0 -> 180")
     assert_not crowded.valid?
     assert_match(/single line/, crowded.errors.full_messages.join)
+  end
+
+  test "a bearing needs a map with a z axis to mean anything" do
+    flat = CoordMap.create!(name: "Flat Bearing", axes: "xy")
+    shape = flat.coord_shapes.new(kind: :vector, color: "#fff", definition: "10 20 -> 45")
+
+    assert_not shape.valid?
+    assert_match(/needs a map that uses Z/, shape.errors.full_messages.join)
   end
 
   test "a vector can be written as a formula instead" do
@@ -152,6 +210,14 @@ class CoordShapeTest < ActiveSupport::TestCase
 
     assert_not shape.valid?
     assert_match(/needs two or three numbers/, shape.errors.full_messages.join)
+  end
+
+  test "a shape can carry notes" do
+    shape = build(kind: :polygon, name: "Zone", notes: "cleared for building", definition: "0,0\n1,0\n1,1")
+
+    assert shape.valid?, shape.errors.full_messages.inspect
+    shape.save!
+    assert_equal "cleared for building", shape.reload.notes
   end
 
   private

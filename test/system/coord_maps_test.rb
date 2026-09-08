@@ -244,6 +244,58 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal star.id, @map.coord_points.find_by(name: "Starred").id
   end
 
+  test "notes can be left on a point and are worth scanning in the list" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_equal "", find("textarea#notes").value
+
+    fill_in "notes", with: "bed and enderchest\nnether portal out the back"
+    find("input[type=submit]").click
+
+    wait_until { @home.reload.notes.present? }
+    assert_equal "bed and enderchest\nnether portal out the back", @home.reload.notes
+
+    # The first line shows in the list, with the rest on a hover
+    row = find(".point-row", text: "Home")
+    assert row.has_css?(".point-notes", text: "bed and enderchest")
+    assert_equal @home.notes, row.find(".point-notes")["title"]
+
+    # ...and searching covers them
+    fill_in "point-search", with: "enderchest"
+    assert_selector "#point-list .point-row", count: 1
+    assert_text "Home"
+
+    # It comes back when the point is opened again
+    fill_in "point-search", with: ""
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_equal @home.notes, find("textarea#notes").value
+    assert_empty console_errors
+  end
+
+  test "notes can be left on a shape too" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    find("#new-shape").click
+
+    select "Area or path", from: "shape_kind"
+    fill_in "shape_name", with: "Quarry"
+    fill_in "shape_definition", with: "0 0\n100 0\n100 100"
+    fill_in "shape_notes", with: "dug to bedrock already"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    assert_equal "dug to bedrock already", @map.coord_shapes.sole.notes
+    assert_selector "#shape-list .point-notes", text: "dug to bedrock already"
+
+    row = find("#shape-list .point-row", text: "Quarry")
+    row.hover
+    row.find("button[title='Edit']").click
+    assert_equal "dug to bedrock already", find("#shape_notes").value
+  end
+
   test "connections are managed from the point form" do
     visit coord_map_path(@map)
     wait_for_points
@@ -348,16 +400,23 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal({ "top" => "N", "bottom" => "S", "left" => "W", "right" => "E" },
                  page.evaluate_script("window.map.bearings()"))
 
+    # Each side also says which coordinate grows that way
+    assert_equal({ "top" => "-Z", "bottom" => "+Z", "left" => "-X", "right" => "+X" },
+                 page.evaluate_script("window.map.axisMarks()"))
+
     # From the side the vertical axis is height, which is not a compass point
     select "Height, looking north (X / Y)", from: "setting-plane"
     assert_equal "up", page.evaluate_script("window.map.bearings().top")
     assert_equal "down", page.evaluate_script("window.map.bearings().bottom")
     assert_equal "E", page.evaluate_script("window.map.bearings().right")
+    assert_equal "+Y", page.evaluate_script("window.map.axisMarks().top"), "height grows upward"
+    assert_equal "-Y", page.evaluate_script("window.map.axisMarks().bottom")
 
     # Looking along x instead, the horizontal axis is z and +z is south
     select "Height, looking east (Z / Y)", from: "setting-plane"
     assert_equal "S", page.evaluate_script("window.map.bearings().right")
     assert_equal "N", page.evaluate_script("window.map.bearings().left")
+    assert_equal "+Z", page.evaluate_script("window.map.axisMarks().right")
 
     uncheck "setting-compass"
     visit coord_map_path(@map)
@@ -499,21 +558,59 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_selector ".shape-extends:not(.hidden)"
     assert_selector ".shape-polygon-options.hidden", visible: :all
     assert_selector ".shape-centre.hidden", visible: :all
-    assert_selector "[data-hint='vector']", text: "410 74 -2558 -> 300 0 -400"
+    assert_selector "[data-hint='vector']", text: "410 74 -2558 -> -90"
     assert_no_selector "[data-hint='polygon']"
 
-    fill_in "shape_name", with: "Rail south"
-    fill_in "shape_definition", with: "410 74 -2558 -> 300 0 -400"
-    check "shape_extend_end"
+    fill_in "shape_name", with: "Rail east"
+    fill_in "shape_definition", with: "410 74 -2558 -> -90 500"
     find("#shape-form button[type=submit]").click
 
     wait_until { @map.coord_shapes.any? }
     shape = @map.coord_shapes.sole
     assert_equal "vector", shape.kind
     assert_equal [410, 74, -2558], shape.geometry["start"]
-    assert_equal [300, 0, -400], shape.geometry["direction"]
-    assert shape.extend_end
+    assert_equal(-90, shape.geometry["bearing"], "the bearing the game would show")
+    assert_equal 500, shape.geometry["length"]
+    assert_in_delta 1, shape.geometry["direction"][0], 0.0001, "-90 faces east, which is +x"
     assert_empty console_errors
+  end
+
+  test "a vector with no length runs off the edge of the map" do
+    visit coord_map_path(@map)
+    find("#new-shape").click
+
+    select "Vector or line", from: "shape_kind"
+    fill_in "shape_name", with: "Due north"
+    fill_in "shape_definition", with: "0 70 0 -> 180"
+    find("#shape-form button[type=submit]").click
+
+    wait_until { @map.coord_shapes.any? }
+    shape = @map.coord_shapes.sole
+    assert_nil shape.geometry["length"]
+    assert_equal(-180, shape.geometry["bearing"])
+    assert_in_delta(-1, shape.geometry["direction"][2], 0.0001, "north is -z")
+
+    # It reaches beyond the view rather than stopping at a point
+    page.execute_script("window.Shape.setShapes([#{shape.to_json}])")
+    span = page.evaluate_script(<<~'JS')
+      (() => {
+        const [from, to] = window.Shape.shapes[0].vectorSegment();
+        return Math.hypot(to[0] - from[0], to[1] - from[1]);
+      })()
+    JS
+    assert_operator span, :>, page.evaluate_script("window.map.widthFx")
+  end
+
+  test "a bearing that cannot be read says so" do
+    visit coord_map_path(@map)
+    find("#new-shape").click
+
+    select "Vector or line", from: "shape_kind"
+    fill_in "shape_definition", with: "0 70 0 -> east"
+    find("#shape-form button[type=submit]").click
+
+    assert_selector ".toast-error", text: "bearing in degrees"
+    assert_empty @map.coord_shapes
   end
 
   test "an area can be left open as a path instead" do
