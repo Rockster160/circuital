@@ -27,6 +27,8 @@ export default class Map {
     this.coordinateRatio = parseFloat(data.coordinateRatio) || 1;
     this.scale = parseFloat(data.scale) || 1;
 
+    this.homePointId = null;
+
     this.pointsUrl = data.pointsUrl;
     this.shapesUrl = data.shapesUrl;
     this.stateUrl = data.stateUrl;
@@ -54,6 +56,14 @@ export default class Map {
   init() {
     this.dragging = false;
     addMapListeners(this);
+  }
+
+  // Whatever the server last said about the map itself, rather than its points
+  adopt(state) {
+    if (!state) {
+      return;
+    }
+    this.homePointId = state.home_point_id || null;
   }
 
   // The same world can be looked at down any pair of its axes. x/z is the map

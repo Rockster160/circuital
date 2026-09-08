@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_09_04_120000) do
+ActiveRecord::Schema[8.0].define(version: 2026_09_08_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -35,7 +35,9 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_04_120000) do
     t.text "friendly_url"
     t.text "axes", default: "xyz", null: false
     t.text "dimension"
+    t.bigint "home_point_id"
     t.index ["friendly_url"], name: "index_coord_maps_on_friendly_url", unique: true
+    t.index ["home_point_id"], name: "index_coord_maps_on_home_point_id"
   end
 
   create_table "coord_points", force: :cascade do |t|
@@ -95,6 +97,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_04_120000) do
 
   add_foreign_key "coord_lines", "coord_points", column: "line_from_id"
   add_foreign_key "coord_lines", "coord_points", column: "line_to_id"
+  add_foreign_key "coord_maps", "coord_points", column: "home_point_id", on_delete: :nullify
   add_foreign_key "coord_points", "coord_maps"
   add_foreign_key "coord_shapes", "coord_maps"
 end

@@ -16,6 +16,7 @@ consumer.subscriptions.create({ channel: "MapChannel", coord_map_id: coord_map_i
     // console.log("disconnected")
   },
   received(data) {
+    Map.instance.adopt(data.map)
     Point.setPoints(data.points)
     Shape.setShapes(data.shapes)
     if (!centered) {

@@ -124,6 +124,61 @@ export default class Point {
     return closest;
   }
 
+  // The list, walked outward from home.
+  //
+  // At each step it takes whichever point is closest to anything already in
+  // the list - not just to the last one - so a cluster is finished before the
+  // walk sets off across the map, and the nearest cluster comes first.
+  static nearestFirst(startId) {
+    const remaining = [...Point.points];
+    if (remaining.length < 2) {
+      return remaining;
+    }
+
+    const start = Point.find(startId) || Point.nearestToOrigin(remaining);
+    const ordered = remaining.splice(remaining.indexOf(start), 1);
+    // How close each point still waiting is to the nearest one already listed,
+    // kept alongside `remaining` so the two are spliced together
+    const reach = remaining.map((point) => start.groundDistanceTo(point));
+
+    while (remaining.length > 0) {
+      let best = 0;
+      remaining.forEach((point, index) => {
+        // Ties go to the older point, so the same map always reads the same way
+        const closer = reach[index] < reach[best];
+        const older = reach[index] === reach[best] && point.id < remaining[best].id;
+        if (closer || older) {
+          best = index;
+        }
+      });
+
+      const [closest] = remaining.splice(best, 1);
+      reach.splice(best, 1);
+      ordered.push(closest);
+
+      remaining.forEach((point, index) => {
+        reach[index] = Math.min(reach[index], closest.groundDistanceTo(point));
+      });
+    }
+
+    return ordered;
+  }
+
+  // With no home named, start from whatever sits closest to the world origin
+  static nearestToOrigin(points) {
+    const origin = new Point({ x: 0, y: 0, z: 0 });
+
+    return points.reduce((closest, point) => {
+      const [near, best] = [origin.groundDistanceTo(point), origin.groundDistanceTo(closest)];
+
+      return near < best || (near === best && point.id < closest.id) ? point : closest;
+    });
+  }
+
+  static get home() {
+    return Point.find(Map.instance.homePointId);
+  }
+
   static allTags() {
     const tags = new Set();
     this.points.forEach((point) => point.tags.forEach((tag) => tags.add(tag)));
@@ -157,6 +212,7 @@ export default class Point {
     pinned,
     tags,
     notes,
+    home,
     connect_from_id,
     form = true,
   }) {
@@ -188,6 +244,7 @@ export default class Point {
     field("input#tags").value = (tags || []).join(", ");
     field("textarea#notes").value = notes || "";
     field("input#pinned").checked = !!pinned;
+    field("input#home").checked = id ? Number(id) === map.homePointId : false;
     field("select#shape").value = shape || "circle";
     field("input#connect_from_id").value = connect_from_id || null;
 
@@ -475,6 +532,14 @@ export default class Point {
   // Straight line distance as drawn, across whichever plane is on screen
   distanceTo(other) {
     return Math.hypot(this.h - other.h, this.v - other.v);
+  }
+
+  // Distance across the ground, whichever way the map is being looked at, so
+  // that looking from the side does not reshuffle the list
+  groundDistanceTo(other) {
+    const axes = this.map.axes === "xy" ? ["x", "y"] : ["x", "z"];
+
+    return Math.hypot(...axes.map((axis) => (this[axis] || 0) - (other[axis] || 0)));
   }
 
   // Minecraft order, ready to paste into chat or a teleport command

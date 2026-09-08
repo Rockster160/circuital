@@ -193,6 +193,11 @@ function bindSearch() {
     renderPoints();
     renderShapes();
   });
+
+  document.querySelector("#point-order").addEventListener("change", (evt) => {
+    Settings.set("pointOrder", evt.target.value);
+    renderPoints();
+  });
 }
 
 function bindSettings() {
@@ -297,14 +302,7 @@ function renderPoints() {
   }
   host.innerHTML = "";
 
-  const matches = Point.points
-    .filter(matchesQuery)
-    .sort(
-      (a, b) =>
-        Number(!a.name) - Number(!b.name) ||
-        a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
-        a.id - b.id,
-    );
+  const matches = orderedPoints().filter(matchesQuery);
 
   if (matches.length === 0) {
     const empty = document.createElement("p");
@@ -376,6 +374,39 @@ function shapeRow(shape) {
   return row;
 }
 
+// By name to look something up, or walked outward from home to see what is
+// near what
+function orderedPoints() {
+  renderOrderNote();
+
+  if (Settings.get("pointOrder") === "nearest") {
+    return Point.nearestFirst(map.homePointId);
+  }
+
+  return [...Point.points].sort(
+    (a, b) =>
+      Number(!a.name) - Number(!b.name) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      a.id - b.id,
+  );
+}
+
+function renderOrderNote() {
+  const note = document.querySelector("#order-note");
+  const nearest = Settings.get("pointOrder") === "nearest";
+  document.querySelector("#point-order").value = Settings.get("pointOrder");
+
+  if (!nearest || Point.points.length === 0) {
+    note.textContent = "";
+    return;
+  }
+
+  const home = Point.home;
+  note.textContent = home
+    ? `Counting outward from ${home.name || "the start point"}.`
+    : "No start point set, so counting outward from whatever is nearest 0, 0.";
+}
+
 function matchesQuery(point) {
   if (!query) {
     return true;
@@ -401,6 +432,13 @@ function pointRow(point) {
   const name = document.createElement("span");
   name.className = "point-name";
   name.textContent = point.name || "Unnamed";
+  if (point.id === map.homePointId) {
+    const home = document.createElement("span");
+    home.className = "home-marker";
+    home.textContent = "⌂";
+    home.title = "the list starts here";
+    name.prepend(home);
+  }
   label.appendChild(name);
 
   const coords = document.createElement("span");

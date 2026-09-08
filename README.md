@@ -38,6 +38,7 @@ Everything else is optional: colour defaults to blue and shape to a circle.
 | `shape` | `circle`, `triangle`, `square` or `star` |
 | `tags` | a list, or one comma separated string |
 | `pinned` | draw it above everything regardless of height |
+| `home` | make this the point the list counts outward from |
 | `connect_to_id` | draw a line from this point to another |
 
 The whole point comes back, including its new `id`:

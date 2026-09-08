@@ -29,6 +29,16 @@
       <button type="button" class="panel-close" data-close-panel>&times;</button>
     </header>
     <input type="search" id="point-search" class="form-control" placeholder="Search by name, tag or coordinate">
+
+    <div class="list-order">
+      <label for="point-order">Order</label>
+      <select id="point-order" class="form-control">
+        <option value="name">By name</option>
+        <option value="nearest">Nearest first</option>
+      </select>
+    </div>
+    <p class="field-hint" id="order-note"></p>
+
     <div class="tag-filter" id="tag-filter"></div>
     <div class="point-list" id="point-list"></div>
 
@@ -203,7 +213,13 @@
 
       <div class="field">
         <%= label_tag :color %>
-        <%= color_field_tag :color, nil, class: "form-control" %>
+        <div class="color-field">
+          <%= color_field_tag :color, nil, class: "form-control" %>
+          <button type="button" class="tag-chip" data-copy-color="input#color" title="Copy this colour">copy</button>
+          <button type="button" class="tag-chip" data-paste-color="input#color" title="Paste the copied colour">
+            <span class="swatch empty"></span>paste
+          </button>
+        </div>
       </div>
     </div>
 
@@ -220,6 +236,7 @@
     </div>
 
     <label class="check"><%= check_box_tag :pinned %> Always draw on top</label>
+    <label class="check"><%= check_box_tag :home %> Set as Home</label>
 
     <div class="point-meta">
       <div class="point-converted" id="point-converted"></div>
@@ -263,7 +280,13 @@
     <div class="field-row">
       <div class="field">
         <label for="shape_color">Colour</label>
-        <input type="color" id="shape_color" class="form-control" value="#4488ff">
+        <div class="color-field">
+          <input type="color" id="shape_color" class="form-control" value="#4488ff">
+          <button type="button" class="tag-chip" data-copy-color="#shape_color" title="Copy this colour">copy</button>
+          <button type="button" class="tag-chip" data-paste-color="#shape_color" title="Paste the copied colour">
+            <span class="swatch empty"></span>paste
+          </button>
+        </div>
       </div>
 
       <div class="field">

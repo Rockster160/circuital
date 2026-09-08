@@ -34,6 +34,7 @@ const DEFAULTS = {
   compass: true,
   gridLabels: true,
   gridStep: "decimal",
+  pointOrder: "name",
   rememberView: true,
   plane: null,
   overlay: "",

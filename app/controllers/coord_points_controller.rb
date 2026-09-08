@@ -73,6 +73,7 @@ class CoordPointsController < ApplicationController
       :tags,
       :name,
       :notes,
+      :home,
       :color,
       :shape,
       :connect_to_id,

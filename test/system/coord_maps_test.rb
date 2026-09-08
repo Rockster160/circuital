@@ -37,6 +37,10 @@ class CoordMapsTest < ApplicationSystemTestCase
     JS
   end
 
+  def listed_names
+    all("#point-list .point-row .point-name").map { |row| row.text.delete("⌂").strip }
+  end
+
   def wait_until(timeout: 5)
     deadline = Time.now + timeout
     sleep 0.05 until yield || Time.now > deadline
@@ -53,6 +57,138 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal "nether", page.evaluate_script("window.map.pairedDimension")
 
     assert_empty console_errors
+  end
+
+  test "the list can be walked outward from a start point" do
+    # Two clusters: one round Home, one a long way east
+    near = @map.coord_points.create!(x: 140, y: 70, z: -220, name: "Shed", color: "#fff", shape: :circle)
+    far = @map.coord_points.create!(x: 9000, y: 70, z: -200, name: "Outpost", color: "#fff", shape: :circle)
+    farther = @map.coord_points.create!(x: 9050, y: 70, z: -240, name: "Quarry", color: "#fff", shape: :circle)
+
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points(5)
+
+    # By name to begin with
+    assert_equal ["Deep Mine", "Home", "Outpost", "Quarry", "Shed"], listed_names
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    check "home"
+    find("input[type=submit]").click
+    wait_until { @map.reload.home_point_id == @home.id }
+
+    select "Nearest first", from: "point-order"
+    assert_text "Counting outward from Home"
+
+    names = listed_names
+    assert_equal "Home", names.first, names.inspect
+    assert_equal ["Home", "Shed", "Deep Mine"], names.first(3), "its own cluster before the far one"
+    assert_equal ["Outpost", "Quarry"].sort, names.last(2).sort, names.inspect
+
+    # The start point is marked in the list
+    assert find(".point-row", text: "Home").has_css?(".home-marker")
+    assert_no_selector ".point-row .home-marker", count: 2
+
+    # And the choice is remembered
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points(5)
+    assert_equal "Home", listed_names.first
+    assert_empty console_errors
+
+    assert_equal [near.id, far.id, farther.id].sort, @map.coord_points.where.not(id: [@home.id, @mine.id]).ids.sort
+  end
+
+  test "setting home moves the marker off whichever point had it" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_selector "label.check", text: "Set as Home"
+    check "home"
+    find("input[type=submit]").click
+    wait_until { @map.reload.home_point_id == @home.id }
+    assert_selector ".point-row .home-marker", count: 1
+    assert find(".point-row", text: "Home").has_css?(".home-marker")
+
+    # Ticking it on another point hands it over
+    page.execute_script("window.Point.edit(window.Point.find(#{@mine.id}))")
+    assert_not find("input#home").checked?, "it is not ticked on a point that does not hold it"
+    check "home"
+    find("input[type=submit]").click
+
+    wait_until { @map.reload.home_point_id == @mine.id }
+    assert_selector ".point-row .home-marker", count: 1
+    assert find(".point-row", text: "Deep Mine").has_css?(".home-marker")
+    assert_not find(".point-row", text: "Home").has_css?(".home-marker"), "the old one lets go"
+    assert_empty console_errors
+  end
+
+  test "a colour can be carried from one thing to another" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    # Home is red to begin with, the mine green
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_equal "#ff0000", find("input#color").value
+    find("#point-form [data-copy-color]").click
+    assert_selector ".toast", text: "Copied #ff0000"
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@mine.id}))")
+    assert_equal "#00ff00", find("input#color").value
+    find("#point-form [data-paste-color]").click
+    assert_equal "#ff0000", find("input#color").value
+    find("input[type=submit]").click
+
+    wait_until { @mine.reload.color == "#ff0000" }
+    assert_equal "#ff0000", @mine.reload.color
+
+    # The same colour carries over to a shape, which has its own form
+    find("#new-shape").click
+    assert_equal "#4488ff", find("#shape_color").value
+    find("#shape-form [data-paste-color]").click
+    assert_equal "#ff0000", find("#shape_color").value
+  end
+
+  test "pasting a colour before copying one says so" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.Point.new({ h: 1, v: 1 })")
+    find("#point-form [data-paste-color]").click
+
+    assert_selector ".toast-error", text: "copy one first"
+  end
+
+  test "the start point can be cleared and deleting it does no harm" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@mine.id}))")
+    check "home"
+    find("input[type=submit]").click
+    wait_until { @map.reload.home_point_id == @mine.id }
+
+    # Saving a different point must not steal or clear it
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    find("input[type=submit]").click
+    sleep 0.4
+    assert_equal @mine.id, @map.reload.home_point_id
+
+    # Unticking it clears it
+    page.execute_script("window.Point.edit(window.Point.find(#{@mine.id}))")
+    assert find("input#home").checked?, "it comes back ticked on the point that holds it"
+    uncheck "home"
+    find("input[type=submit]").click
+    wait_until { @map.reload.home_point_id.nil? }
+    assert_nil @map.reload.home_point_id
+
+    # And deleting the start point simply leaves the map without one
+    @map.update!(home_point: @mine)
+    page.execute_script("window.Point.find(#{@mine.id}).destroy()")
+    wait_until { !CoordPoint.exists?(@mine.id) }
+    assert_nil @map.reload.home_point_id
   end
 
   test "the points index lists, filters and jumps" do

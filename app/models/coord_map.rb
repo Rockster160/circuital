@@ -2,17 +2,23 @@
 #
 # Table name: coord_maps
 #
-#  id           :bigint           not null, primary key
-#  axes         :text             default("xyz"), not null
-#  dimension    :text
-#  friendly_url :text
-#  name         :text
-#  created_at   :datetime         not null
-#  updated_at   :datetime         not null
+#  id            :bigint           not null, primary key
+#  axes          :text             default("xyz"), not null
+#  dimension     :text
+#  friendly_url  :text
+#  name          :text
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  home_point_id :bigint
 #
 # Indexes
 #
-#  index_coord_maps_on_friendly_url  (friendly_url) UNIQUE
+#  index_coord_maps_on_friendly_url   (friendly_url) UNIQUE
+#  index_coord_maps_on_home_point_id  (home_point_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (home_point_id => coord_points.id) ON DELETE => nullify
 #
 class CoordMap < ApplicationRecord
   # Which of the three coordinates this map actually uses. x is always the
@@ -23,6 +29,10 @@ class CoordMap < ApplicationRecord
 
   has_many :coord_points, dependent: :destroy
   has_many :coord_shapes, dependent: :destroy
+
+  # Where the points list counts outward from. Left alone when the point it
+  # names is deleted, so nothing else has to know about it.
+  belongs_to :home_point, class_name: "CoordPoint", optional: true
 
   validates :axes, inclusion: { in: AXES }
   validates :dimension, inclusion: { in: DIMENSIONS }, allow_blank: true

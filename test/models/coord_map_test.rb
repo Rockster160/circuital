@@ -2,17 +2,23 @@
 #
 # Table name: coord_maps
 #
-#  id           :bigint           not null, primary key
-#  axes         :text             default("xyz"), not null
-#  dimension    :text
-#  friendly_url :text
-#  name         :text
-#  created_at   :datetime         not null
-#  updated_at   :datetime         not null
+#  id            :bigint           not null, primary key
+#  axes          :text             default("xyz"), not null
+#  dimension     :text
+#  friendly_url  :text
+#  name          :text
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  home_point_id :bigint
 #
 # Indexes
 #
-#  index_coord_maps_on_friendly_url  (friendly_url) UNIQUE
+#  index_coord_maps_on_friendly_url   (friendly_url) UNIQUE
+#  index_coord_maps_on_home_point_id  (home_point_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (home_point_id => coord_points.id) ON DELETE => nullify
 #
 require "test_helper"
 

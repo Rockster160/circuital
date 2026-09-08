@@ -179,6 +179,32 @@ body[data-map-contrast="light"] {
 }
 
 /* Point index */
+.list-order {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+
+  label {
+    white-space: nowrap;
+  }
+
+  select {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+}
+
+#order-note:empty {
+  display: none;
+}
+
+.home-marker {
+  margin-right: 4px;
+  opacity: 0.7;
+}
+
 .tag-filter {
   display: flex;
   flex-wrap: wrap;
@@ -385,6 +411,36 @@ body[data-map-contrast="light"] {
 /* Point form extras */
 .coord-fields .field.hidden {
   display: none !important;
+}
+
+.color-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  input[type=color] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tag-chip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border: 1px solid currentColor;
+
+    &.empty {
+      border-style: dashed;
+      opacity: 0.5;
+    }
+  }
 }
 
 .tag-suggestions {

@@ -68,6 +68,38 @@ class CoordPointTest < ActiveSupport::TestCase
     assert_empty from.reload.line_to_ids
   end
 
+  test "setting home releases whichever point held it before" do
+    map = CoordMap.create!(name: "Home Map")
+    first = map.coord_points.create!(coords(x: 0, z: 0, name: "First"))
+    second = map.coord_points.create!(coords(x: 9, z: 9, name: "Second"))
+
+    first.update!(home: true)
+    assert_equal first.id, map.reload.home_point_id
+    assert first.reload.home
+
+    second.update!(home: true)
+    assert_equal second.id, map.reload.home_point_id, "the newer one takes it"
+    assert_not first.reload.home, "and the old one lets go"
+  end
+
+  test "saving another point neither steals nor clears home" do
+    map = CoordMap.create!(name: "Home Map 2")
+    home = map.coord_points.create!(coords(x: 0, z: 0, name: "Home"))
+    other = map.coord_points.create!(coords(x: 9, z: 9, name: "Other"))
+    home.update!(home: true)
+
+    other.update!(home: false, name: "Renamed")
+
+    assert_equal home.id, map.reload.home_point_id
+  end
+
+  test "a new point can be made home as it is created" do
+    map = CoordMap.create!(name: "Home Map 3")
+    point = map.coord_points.create!(coords(x: 1, z: 1, name: "Fresh", home: true))
+
+    assert_equal point.id, map.reload.home_point_id
+  end
+
   private
 
   def build(attrs)

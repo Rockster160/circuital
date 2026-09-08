@@ -74,6 +74,19 @@ class CoordPoint < ApplicationRecord
     lines_to.create(line_from_id: new_id)
   end
 
+  # Makes this the point the list counts outward from, or clears it
+  def home=(value)
+    return if value.nil?
+    return after_create_attrs[:home] = value unless persisted?
+
+    wanted = ActiveModel::Type::Boolean.new.cast(value)
+    coord_map.update!(home_point_id: wanted ? id : nil) if wanted || coord_map.home_point_id == id
+  end
+
+  def home
+    coord_map&.home_point_id == id
+  end
+
   # Undoes connect_to_id
   def disconnect_to_id=(old_id)
     return unless old_id.present?

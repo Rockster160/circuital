@@ -13,6 +13,7 @@ import Filter from "pages/coord_maps/filter";
 import { initPanels, togglePanel, toggleMeasure, updateScale } from "pages/coord_maps/panels";
 import { initPointForm } from "pages/coord_maps/point_form";
 import { initShapeForm } from "pages/coord_maps/shape_form";
+import { initColorClipboard } from "pages/coord_maps/color_clipboard";
 import drawCompass, { compassCentre, compassContains } from "pages/coord_maps/compass";
 import { destroyPoint, copyPoint } from "pages/coord_maps/actions";
 import fetchJson from "components/fetchJson";
@@ -35,10 +36,14 @@ fullCanvasTick("coord-map", {
     initPanels(map);
     initPointForm();
     initShapeForm();
+    initColorClipboard();
     Filter.restore();
 
     Point.onChange((points, added) => History.noteCreated(added));
-    Point.onState((data) => Shape.setShapes(data.shapes));
+    Point.onState((data) => {
+      map.adopt(data.map);
+      Shape.setShapes(data.shapes);
+    });
   },
   tick: (canvas, ctx, time) => {
     // The grid draws itself onto the canvas already turned, so that it can be
@@ -237,6 +242,7 @@ form.addEventListener("submit", (evt) => {
   const formJson = Object.fromEntries(new FormData(form).entries());
   // An unchecked box sends nothing at all, which would look like "unchanged"
   formJson.pinned = document.querySelector("input#pinned").checked;
+  formJson.home = document.querySelector("input#home").checked;
 
   // Two identical submits back to back are a double fire, not two points.
   // Dragging out a new point does submit twice in quick succession, but with

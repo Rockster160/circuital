@@ -13,6 +13,7 @@ class MapChannel < ApplicationCable::Channel
         axes: map.axes,
         dimension: map.dimension,
         scale: map.overworld_scale,
+        home_point_id: map.home_point_id,
       },
       points: points_json(map),
       shapes: map.coord_shapes.as_json,
