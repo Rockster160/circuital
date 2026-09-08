@@ -3,6 +3,7 @@ import Toast from "components/toast";
 import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
 import Filter from "pages/coord_maps/filter";
+import Labels from "pages/coord_maps/labels";
 import fetchJson from "components/fetchJson";
 
 export default class Point {
@@ -343,8 +344,9 @@ export default class Point {
   static draw() {
     const map = Map.instance;
     const fade = Settings.get("fade") / 100;
+    const items = Point.drawables();
 
-    Point.drawables().forEach((item) => {
+    items.forEach((item) => {
       map.ctx.globalAlpha = item.faded ? fade : 1;
 
       if (item.line) {
@@ -358,11 +360,29 @@ export default class Point {
         );
       } else {
         item.point.draw();
-        item.point.drawLabel();
       }
     });
 
     map.ctx.globalAlpha = 1;
+
+    // Reversed, so the point drawn on top is the one that keeps its name when
+    // two of them are fighting over the same patch of screen
+    items
+      .filter((item) => !item.line)
+      .reverse()
+      .forEach((item, index) => {
+        const alpha = item.faded ? fade : 1;
+        const box = item.point.labelBox(map.ctx);
+        if (!box) {
+          return;
+        }
+
+        Labels.add({
+          priority: (item.faded ? 5000 : 1000) + index,
+          box,
+          draw: () => item.point.drawLabel(alpha),
+        });
+      });
   }
 
   // Points that have scrolled out of view are pinned to the edge they left by,
@@ -479,6 +499,47 @@ export default class Point {
     return `(${this.copyText().replace(/ /g, ", ")})`;
   }
 
+  // What the label is made of, so that measuring it and drawing it can never
+  // disagree about how much room it takes
+  labelLines() {
+    const lines = [];
+
+    if (this.name) {
+      lines.push({ text: this.name, font: "11px Arial", dy: 4, alpha: 1 });
+    }
+    if (Settings.get("coords")) {
+      lines.push({
+        text: this.coordsText(),
+        font: "9px Arial",
+        dy: this.name ? 15 : 4,
+        alpha: 0.65,
+      });
+    }
+
+    return lines;
+  }
+
+  // Where the label lands on the canvas, however the view is turned
+  labelBox(ctx) {
+    const lines = this.labelLines();
+    if (lines.length === 0) {
+      return null;
+    }
+
+    const [sx, sy] = this.map.screen(this.h, this.v);
+    const width = Math.max(
+      ...lines.map(({ text, font }) => {
+        ctx.font = font;
+        return ctx.measureText(text).width;
+      }),
+    );
+
+    const top = sy - 6;
+    const bottom = sy + lines[lines.length - 1].dy + 4;
+
+    return { x: sx + 5, y: top, width: width + 2, height: bottom - top };
+  }
+
   clientX() {
     return this.map.fx(this.h);
   }
@@ -539,26 +600,21 @@ export default class Point {
     }
   }
 
-  drawLabel() {
+  // Coordinates sit under the name, quieter than it
+  drawLabel(alpha = 1) {
     const ctx = this.map.ctx;
-    const alpha = ctx.globalAlpha;
 
     ctx.fillStyle = Settings.colors.label;
     ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
 
     this.map.upright(ctx, this.clientX(), this.clientY(), (x, y) => {
-      if (this.name) {
-        ctx.font = "11px Arial";
-        ctx.fillText(this.name, x + 6, y + 4);
-      }
-
-      // Coordinates sit under the name, quieter than it
-      if (Settings.get("coords")) {
-        ctx.font = "9px Arial";
-        ctx.globalAlpha = alpha * 0.65;
-        ctx.fillText(this.coordsText(), x + 6, y + (this.name ? 15 : 4));
-        ctx.globalAlpha = alpha;
-      }
+      this.labelLines().forEach((line) => {
+        ctx.font = line.font;
+        ctx.globalAlpha = alpha * line.alpha;
+        ctx.fillText(line.text, x + 6, y + line.dy);
+      });
+      ctx.globalAlpha = 1;
     });
   }
 }

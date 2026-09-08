@@ -5,6 +5,7 @@ import Toast from "components/toast";
 import Point from "pages/coord_maps/point";
 import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
+import Labels from "pages/coord_maps/labels";
 import Map from "pages/coord_maps/map";
 import History from "pages/coord_maps/history";
 import Settings from "pages/coord_maps/settings";
@@ -47,6 +48,10 @@ fullCanvasTick("coord-map", {
     ctx.save();
     map.applyRotation(ctx);
 
+    // Everything queues its labels rather than drawing them, so that they can
+    // be laid out together once the map underneath is finished
+    Labels.begin();
+
     // Shapes are the ground everything else is drawn on, then another map if
     // one is laid underneath, then this map's own points
     Shape.draw();
@@ -56,6 +61,9 @@ fullCanvasTick("coord-map", {
 
     drawOrigin();
     drawMeasure();
+    Labels.flush();
+
+    // Always on top: it follows the cursor, so it has to be readable
     drawHover();
 
     ctx.restore();

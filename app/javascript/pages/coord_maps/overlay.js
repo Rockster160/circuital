@@ -2,6 +2,7 @@ import Map from "pages/coord_maps/map";
 import Point from "pages/coord_maps/point";
 import Settings from "pages/coord_maps/settings";
 import Toast from "components/toast";
+import Labels from "pages/coord_maps/labels";
 import fetchJson from "components/fetchJson";
 
 // Another map laid over this one.
@@ -180,17 +181,44 @@ export default class Overlay {
       ctx.stroke(map.dotPath(point.clientX(), point.clientY(), point.width * 2));
       ctx.setLineDash([]);
 
-      drawLabel(map, ctx, point);
+      const box = labelBox(map, ctx, point);
+      if (box) {
+        // Last in the queue: this map's own points matter more
+        Labels.add({ priority: 9000, box, draw: () => drawLabel(map, ctx, point) });
+      }
     });
 
     ctx.restore();
   }
 }
 
+function labelLines(point) {
+  return [
+    point.name,
+    point.coordsText(),
+    `${point.overlay.name}: ${point.overlay.original
+      .filter((value) => value !== null && value !== undefined)
+      .map((value) => Math.round(value))
+      .join(", ")}`,
+  ].filter(Boolean);
+}
+
+function labelBox(map, ctx, point) {
+  const lines = labelLines(point);
+  const [sx, sy] = map.screen(point.h, point.v);
+
+  ctx.font = "11px Arial";
+  const width = Math.max(...lines.map((text) => ctx.measureText(text).width));
+
+  return { x: sx + 5, y: sy - 6, width: width + 2, height: 10 * lines.length + 8 };
+}
+
 // Both sets of coordinates: where it lands here, and where it really is
 function drawLabel(map, ctx, point) {
+  ctx.globalAlpha = 0.45;
   ctx.fillStyle = Settings.colors.label;
   ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
 
   map.upright(ctx, point.clientX(), point.clientY(), (x, y) => {
     if (point.name) {
@@ -209,6 +237,8 @@ function drawLabel(map, ctx, point) {
       y + (point.name ? 25 : 14),
     );
   });
+
+  ctx.globalAlpha = 1;
 }
 
 function convert(value, factor) {

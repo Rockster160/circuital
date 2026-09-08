@@ -1,9 +1,11 @@
 import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
+import Labels from "pages/coord_maps/labels";
 import Toast from "components/toast";
 import fetchJson from "components/fetchJson";
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 };
+const LABEL_FONT = "12px Arial";
 
 // An area, a circle or a line drawn underneath everything else on the map.
 //
@@ -75,9 +77,26 @@ export default class Shape {
     return Shape.request(Shape.endpoint(id), { method: "DELETE" }, "delete that shape");
   }
 
-  // Always first, so everything else on the map sits on top
+  // Always first, so everything else on the map sits on top. The names go in
+  // with everything else's, but behind the points: a point's name is the only
+  // way to tell what it is, whereas an area is already outlined on the map and
+  // its name can shuffle along to a clear line.
   static draw() {
     Shape.shapes.forEach((shape) => shape.draw());
+
+    Shape.shapes.forEach((shape) => {
+      const box = shape.labelBox(Map.instance.ctx);
+      if (box) {
+        Labels.add({
+          priority: 4000,
+          box,
+          // The middle of an area is roomy, so its name can step aside a line
+          // or two rather than give up its place to a point standing there
+          offsets: [[0, 0], [0, -18], [0, 18], [0, -36], [0, 36]],
+          draw: (spot) => shape.drawLabel(spot),
+        });
+      }
+    });
   }
 
   attrs() {
@@ -120,6 +139,76 @@ export default class Shape {
       return this.definition.split("\n").map((line) => line.trim()).filter(Boolean).join(", ");
     }
     return `${this.closed ? "area" : "path"} · ${(this.geometry?.points || []).length} points`;
+  }
+
+  // The middle of the shape, which is where its name belongs. A line has no
+  // middle of its own, so the middle of whatever is on screen stands in.
+  labelAnchor() {
+    if (!this.geometry) {
+      return null;
+    }
+
+    if (this.geometry.type === "circle") {
+      return this.toPlane(this.geometry.center);
+    }
+
+    if (this.geometry.type === "points") {
+      const corners = (this.geometry.points || [])
+        .map((coords) => this.toPlane(coords))
+        .filter(Boolean);
+      if (corners.length === 0) {
+        return null;
+      }
+
+      return [
+        corners.reduce((total, [h]) => total + h, 0) / corners.length,
+        corners.reduce((total, [, v]) => total + v, 0) / corners.length,
+      ];
+    }
+
+    const segment =
+      this.geometry.type === "vector" ? this.vectorSegment() : this.formulaSegment();
+    if (!segment) {
+      return null;
+    }
+
+    return [
+      (segment[0][0] + segment[1][0]) / 2,
+      (segment[0][1] + segment[1][1]) / 2,
+    ];
+  }
+
+  labelBox(ctx) {
+    if (!this.name) {
+      return null;
+    }
+    const anchor = this.labelAnchor();
+    if (!anchor) {
+      return null;
+    }
+
+    ctx.font = LABEL_FONT;
+    const width = ctx.measureText(this.name).width;
+    const [sx, sy] = this.map.screen(anchor[0], anchor[1]);
+
+    return { x: sx - width / 2 - 3, y: sy - 9, width: width + 6, height: 18 };
+  }
+
+  drawLabel([dx, dy] = [0, 0]) {
+    const anchor = this.labelAnchor();
+    if (!this.name || !anchor) {
+      return;
+    }
+    const ctx = this.map.ctx;
+
+    ctx.fillStyle = Settings.colors.label;
+    ctx.font = LABEL_FONT;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    this.map.upright(ctx, this.map.fx(anchor[0]), this.map.fv(anchor[1]), (x, y) =>
+      ctx.fillText(this.name, x + dx, y + dy),
+    );
   }
 
   draw() {
