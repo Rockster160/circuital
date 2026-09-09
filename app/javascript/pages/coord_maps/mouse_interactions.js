@@ -4,6 +4,8 @@ import History from "pages/coord_maps/history";
 import Toast from "components/toast";
 import { connectPoints, disconnectPoints } from "pages/coord_maps/actions";
 import { compassContains } from "pages/coord_maps/compass";
+import Settings from "pages/coord_maps/settings";
+import Here from "pages/coord_maps/here";
 
 let map = null;
 let mouse = null;
@@ -53,6 +55,12 @@ export function addMapListeners(newMap) {
       return;
     }
 
+    // Taking the map somewhere yourself means you no longer want it following
+    if (Settings.get("followHerePan")) {
+      Settings.set("followHerePan", false);
+      Toast.info("No longer following where you are - click the marker to pick it back up");
+    }
+
     // A drag is felt in canvas directions, which are not the map's own once it
     // has been turned
     const [dx, dy] = map.unrotateDelta(evt.movementX, evt.movementY);
@@ -82,12 +90,30 @@ document.addEventListener("mousedown", (evt) => {
       return;
     }
 
+    // Turning it yourself means you no longer want it turning itself
+    if (Settings.get("followHere")) {
+      Settings.set("followHere", false);
+      Toast.info("No longer following the way you are facing");
+    }
+
     map.turning = { from: map.rotation, grabbed: map.angleTo(canvas.sx, canvas.sy) };
     return;
   }
 
   mouse = new Mouse(evt, map);
   map.mouse = mouse;
+
+  // Clicking where you are picks the map up again and follows along
+  if (mouse.left && !map.measuring) {
+    const canvas = map.canvasPointer(evt);
+    if (Here.contains(canvas.sx, canvas.sy)) {
+      Here.centre();
+      Toast.info("Following where you are again");
+      map.mouse = null;
+      mouse = null;
+      return;
+    }
+  }
 
   // The tape measure takes over the left button while it is armed
   if (map.measuring && mouse.left) {

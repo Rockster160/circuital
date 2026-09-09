@@ -6,6 +6,14 @@
     </div>
 
     <div class="field">
+      <%= f.label :world_id, "World" %> </br>
+      <%= f.select :world_id,
+            options_from_collection_for_select(World.order(:name), :id, :name, @map.world_id),
+            { include_blank: "A world of its own" }, class: "form-control" %>
+      <p class="field-hint">Maps in the same world share one position stream.</p>
+    </div>
+
+    <div class="field">
       <%= f.label :axes, "Coordinates" %> </br>
       <%= f.select :axes,
             options_for_select([
@@ -16,11 +24,18 @@
             {}, class: "form-control" %>
     </div>
 
+    <label class="check">
+      <%= f.check_box :default %> The world's default map
+    </label>
+
     <div class="field">
-      <%= f.label :dimension %> </br>
-      <%= f.select :dimension,
-            options_for_select(CoordMap::DIMENSIONS.map { |d| [d.humanize, d] }, @map.dimension),
-            { include_blank: "None" }, class: "form-control" %>
+      <%= f.label :scale %> </br>
+      <%= f.number_field :scale, step: "any", min: 0, class: "form-control" %>
+      <p class="field-hint">
+        How many blocks of the world's default map one block of this map covers.
+        Leave it at 1 unless this map is a compressed copy — a Minecraft nether
+        map, for instance, is 8.
+      </p>
     </div>
 
     <div class="actions">

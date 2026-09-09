@@ -4,21 +4,24 @@
 #
 #  id            :bigint           not null, primary key
 #  axes          :text             default("xyz"), not null
-#  dimension     :text
 #  friendly_url  :text
 #  name          :text
+#  scale         :float            default(1.0), not null
 #  created_at    :datetime         not null
 #  updated_at    :datetime         not null
 #  home_point_id :bigint
+#  world_id      :bigint
 #
 # Indexes
 #
 #  index_coord_maps_on_friendly_url   (friendly_url) UNIQUE
 #  index_coord_maps_on_home_point_id  (home_point_id)
+#  index_coord_maps_on_world_id       (world_id)
 #
 # Foreign Keys
 #
 #  fk_rails_...  (home_point_id => coord_points.id) ON DELETE => nullify
+#  fk_rails_...  (world_id => worlds.id)
 #
 require "test_helper"
 
@@ -35,24 +38,18 @@ class CoordMapTest < ActiveSupport::TestCase
     assert_not CoordMap.new(axes: "xz").elevation?
   end
 
-  test "axes and dimension have to be ones we know" do
+  test "axes have to be ones we know" do
     assert_not CoordMap.new(name: "x", axes: "abc").valid?
-    assert_not CoordMap.new(name: "x", dimension: "moon").valid?
-    assert CoordMap.new(name: "x", axes: "xy", dimension: "nether").valid?
-    assert CoordMap.new(name: "x", dimension: nil).valid?
+    assert CoordMap.new(name: "x", axes: "xy").valid?
   end
 
-  test "each dimension knows how to reach its pair" do
-    nether = CoordMap.new(dimension: "nether")
-    overworld = CoordMap.new(dimension: "overworld")
+  test "a map counts one for one unless it says otherwise" do
+    assert_equal 1.0, CoordMap.create!(name: "Plain").scale
 
-    assert_equal "overworld", nether.paired_dimension
-    assert_equal 8.0, nether.coordinate_ratio
+    compressed = CoordMap.create!(name: "Compressed", scale: 8)
+    assert_equal 8.0, compressed.scale
 
-    assert_equal "nether", overworld.paired_dimension
-    assert_in_delta 0.125, overworld.coordinate_ratio
-
-    assert_nil CoordMap.new(dimension: "end").paired_dimension
-    assert_nil CoordMap.new(dimension: nil).paired_dimension
+    assert_not CoordMap.new(name: "x", scale: 0).valid?, "a scale of nothing means nothing"
+    assert_not CoordMap.new(name: "x", scale: -2).valid?
   end
 end

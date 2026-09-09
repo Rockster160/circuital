@@ -5,6 +5,9 @@ import Filter from "pages/coord_maps/filter";
 import History from "pages/coord_maps/history";
 import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
+import Here from "pages/coord_maps/here";
+import Toast from "components/toast";
+import fetchJson from "components/fetchJson";
 import shapeIcon from "pages/coord_maps/shape_icon";
 import { openShape } from "pages/coord_maps/shape_form";
 import { destroyPoint, destroyShape, copyPoint, jumpToPoint } from "pages/coord_maps/actions";
@@ -26,7 +29,6 @@ export function initPanels(instance) {
     renderPoints();
   });
   Shape.onChange(renderShapes);
-  Overlay.onChange(renderOverlayNote);
   Filter.onChange(() => {
     renderTags();
     renderPoints();
@@ -43,83 +45,7 @@ export function initPanels(instance) {
   renderHistory();
   renderShapes();
   bindOverlay();
-}
-
-// One map laid over another only makes sense between dimensions, so the note
-// spells out what the coordinates are being multiplied by.
-function bindOverlay() {
-  const select = document.querySelector("#setting-overlay");
-  if (!select) {
-    return;
-  }
-
-  select.addEventListener("change", () => {
-    const option = select.selectedOptions[0];
-    Overlay.load(select.value, option && option.dataset.stateUrl);
-  });
-
-  document
-    .querySelector("#setting-overlay-scale")
-    .addEventListener("change", (evt) => Overlay.setScale(evt.target.value));
-
-  Overlay.restore(select);
-  renderOverlayNote();
-}
-
-function renderOverlayNote() {
-  const field = document.querySelector("#overlay-scale-field");
-  const note = document.querySelector("#overlay-note");
-  if (!field) {
-    return;
-  }
-
-  field.classList.toggle("hidden", !Overlay.source);
-  document.querySelector("#setting-overlay-scale").value = Settings.get("overlayScale") || "";
-
-  if (!Overlay.source) {
-    note.textContent = "";
-    return;
-  }
-
-  const count = Overlay.points.length;
-  const reason = Overlay.suggestion.reason;
-  const chosen =
-    Overlay.override === null
-      ? `worked out from the dimensions${reason ? ` — ${reason}` : ""}`
-      : "chosen by hand";
-
-  note.textContent =
-    `${count} point${count === 1 ? "" : "s"} from ${Overlay.source.name}, ` +
-    `at ${describeFactor(Overlay.factor)}, ${chosen}.`;
-}
-
-function describeFactor(factor) {
-  if (factor === 1) {
-    return "the same coordinates";
-  }
-  return factor > 1 ? `×${factor}` : `÷${Math.round(1 / factor)}`;
-}
-
-// The panels borrow the map's own colours so a light map does not sit behind
-// dark chrome, and the other way around.
-function applyChrome() {
-  const colors = Settings.colors;
-  const root = document.documentElement;
-
-  root.style.setProperty("--map-bg", colors.background);
-  root.style.setProperty("--map-grid", colors.grid);
-  root.style.setProperty("--map-label", colors.label);
-  document.body.dataset.mapContrast = isLight(colors.background) ? "light" : "dark";
-}
-
-function isLight(hex) {
-  const value = String(hex || "").replace("#", "");
-  if (value.length !== 6) {
-    return false;
-  }
-  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(value.substr(offset, 2), 16) / 255);
-
-  return 0.299 * r + 0.587 * g + 0.114 * b > 0.55;
+  bindHere();
 }
 
 export function togglePanel(selector) {
@@ -168,6 +94,28 @@ export function updateScale(map) {
     ).toLocaleString()} blocks`;
   document.querySelector(".scale-bar").style.width =
     `${Math.min(160, Math.max(24, Math.round(map.gridSpacing * map.zoom)))}px`;
+}
+
+// The panels borrow the map's own colours so a light map does not sit behind
+// dark chrome, and the other way around.
+function applyChrome() {
+  const colors = Settings.colors;
+  const root = document.documentElement;
+
+  root.style.setProperty("--map-bg", colors.background);
+  root.style.setProperty("--map-grid", colors.grid);
+  root.style.setProperty("--map-label", colors.label);
+  document.body.dataset.mapContrast = isLight(colors.background) ? "light" : "dark";
+}
+
+function isLight(hex) {
+  const value = String(hex || "").replace("#", "");
+  if (value.length !== 6) {
+    return false;
+  }
+  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(value.substr(offset, 2), 16) / 255);
+
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.55;
 }
 
 function bindToolbar(map) {
@@ -224,7 +172,224 @@ function bindSettings() {
   on("#reset-settings", "click", () => Settings.reset());
 }
 
-// A flat map only has the one plane, so there is nothing to choose
+// Setting it by hand, for when nothing is posting it for you
+function bindHere() {
+  const on = (selector, event, handler) =>
+    document.querySelector(selector).addEventListener(event, handler);
+
+  on("#set-here", "click", () => {
+    const coords = document.querySelector("#here-coords").value.trim();
+    const yaw = document.querySelector("#here-yaw").value.trim();
+
+    if (!coords) {
+      return Toast.error("Give a position, like 410 74 -2558");
+    }
+
+    // Says which map, so it lands here rather than wherever the world had you
+    fetchJson(map.hereUrl, {
+      method: "PUT",
+      body: { coords, yaw: yaw || null, map: map.name, at: Date.now() },
+    }).catch(
+      (error) => Toast.error(`Could not set here. ${error.message}`),
+    );
+  });
+
+  on("#clear-here", "click", () =>
+    fetchJson(map.hereUrl, { method: "DELETE" }).catch((error) =>
+      Toast.error(`Could not clear here. ${error.message}`),
+    ),
+  );
+
+  on("#setting-follow-here-pan", "change", (evt) => {
+    Settings.set("followHerePan", evt.target.checked);
+
+    if (evt.target.checked && !Here.centre(false)) {
+      Toast.info("Nothing to follow yet - set a position first");
+    }
+  });
+
+  on("#setting-follow-here", "change", (evt) => {
+    Settings.set("followHere", evt.target.checked);
+
+    if (evt.target.checked && !Here.follow()) {
+      Toast.info("Nothing to follow yet - set a position with a facing first");
+    }
+  });
+
+  // Laying a map over this one can bring a position into view, or take it away
+  Overlay.onChange(() => {
+    renderHereNote();
+    renderHereRow();
+  });
+
+  Here.onChange(() => {
+    renderHereNote();
+    renderHereRow();
+    if (Settings.get("pointOrder") === "here") {
+      renderPoints();
+    }
+  });
+
+  // The note carries how long ago it was set, which goes stale on its own
+  setInterval(renderHereNote, 5000);
+  renderHereNote();
+  renderHereRow();
+}
+
+// Kept above the list and out of it, so moving does not redraw every point and
+// redrawing the points does not disturb this
+function renderHereRow() {
+  const host = document.querySelector("#here-row");
+  if (!host) {
+    return;
+  }
+  host.innerHTML = "";
+  if (!Here.active) {
+    return;
+  }
+
+  const row = document.createElement("div");
+  row.className = "point-row";
+  row.appendChild(hereIcon());
+
+  const label = document.createElement("button");
+  label.type = "button";
+  label.className = "point-label";
+  label.title = "Centre on where you are";
+  label.addEventListener("click", () => Here.jump());
+
+  const name = document.createElement("span");
+  name.className = "point-name";
+  name.textContent = "Here";
+  label.appendChild(name);
+
+  const coords = document.createElement("span");
+  coords.className = "point-coords";
+  const yaw = Here.state.yaw;
+  const facing = yaw === null || yaw === undefined ? "" : ` · facing ${Math.round(yaw)}°`;
+  coords.textContent = `${Here.coordsText()}${facing}`;
+  label.appendChild(coords);
+
+  if (!Here.onThisMap) {
+    const source = document.createElement("span");
+    source.className = "point-notes";
+    source.textContent = `on ${Here.state.map}`;
+    label.appendChild(source);
+  }
+
+  row.appendChild(label);
+  host.appendChild(row);
+}
+
+// The same ring and arrow the canvas draws, pointing the same way
+function hereIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", 16);
+  svg.setAttribute("height", 16);
+  svg.classList.add("shape-icon");
+
+  const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  ring.setAttribute("cx", 8);
+  ring.setAttribute("cy", 8);
+  ring.setAttribute("r", 5);
+  ring.setAttribute("fill", "none");
+  ring.setAttribute("stroke", "currentColor");
+  ring.setAttribute("stroke-width", 1.5);
+  svg.appendChild(ring);
+
+  const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  dot.setAttribute("cx", 8);
+  dot.setAttribute("cy", 8);
+  dot.setAttribute("r", 2);
+  dot.setAttribute("fill", "currentColor");
+  svg.appendChild(dot);
+
+  return svg;
+}
+
+function renderHereNote() {
+  const note = document.querySelector("#here-note");
+  if (!note) {
+    return;
+  }
+  if (!Here.known) {
+    note.textContent = "Nothing has said where you are yet.";
+    return;
+  }
+
+  const yaw = Here.state.yaw;
+  const facing = yaw === null || yaw === undefined ? "no facing" : `facing ${Math.round(yaw)}°`;
+  const where = Here.onThisMap
+    ? ""
+    : ` on ${Here.state.map}${Here.active ? ", shown here scaled" : " — lay that map over this one to see it"}`;
+
+  note.textContent = `${Here.coordsText()}, ${facing}${where}, ${describeAge(Here.age)}.`;
+}
+
+function describeAge(seconds) {
+  if (seconds === null) {
+    return "set at some point";
+  }
+  if (seconds < 10) {
+    return "just now";
+  }
+  if (seconds < 90) {
+    return `${Math.round(seconds)}s ago`;
+  }
+  if (seconds < 5400) {
+    return `${Math.round(seconds / 60)}m ago`;
+  }
+
+  return `${Math.round(seconds / 3600)}h ago`;
+}
+
+// Only this world's other maps, each with its own live subscription
+function bindOverlay() {
+  Overlay.onChange(renderOverlays);
+  Point.onChange(renderOverlays);
+  renderOverlays();
+}
+
+function renderOverlays() {
+  const host = document.querySelector("#overlay-list");
+  const note = document.querySelector("#overlay-note");
+  if (!host) {
+    return;
+  }
+
+  const others = map.otherMaps;
+  document.querySelector("#overlay-field").classList.toggle("hidden", others.length === 0);
+  host.innerHTML = "";
+
+  others.forEach((other) => {
+    const label = document.createElement("label");
+    label.className = "check";
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = Overlay.showing(other.friendly_url);
+    box.addEventListener("change", () => Overlay.toggle(other.friendly_url));
+    label.appendChild(box);
+
+    const scale = other.scale === map.scale ? "" : ` — ×${describeFactor(other.scale / map.scale)}`;
+    label.append(`${other.name}${scale}`);
+    host.appendChild(label);
+  });
+
+  const shown = Overlay.entries.length;
+  note.textContent = shown === 0
+    ? ""
+    : `${shown} map${shown === 1 ? "" : "s"} laid over this one, following along as ${shown === 1 ? "it changes" : "they change"}.`;
+}
+
+function describeFactor(factor) {
+  if (factor === 1) {
+    return "1";
+  }
+  return factor > 1 ? String(factor) : `1/${Math.round(1 / factor)}`;
+}
+
 function renderPlanes() {
   const field = document.querySelector("#plane-field");
   const select = document.querySelector("#setting-plane");
@@ -251,6 +416,8 @@ function syncSettingsInputs() {
   set("#setting-coords", "checked", values.coords);
   set("#setting-edges", "checked", values.edgeMarkers);
   set("#setting-compass", "checked", values.compass);
+  set("#setting-follow-here", "checked", values.followHere);
+  set("#setting-follow-here-pan", "checked", values.followHerePan);
   set("#setting-grid-labels", "checked", values.gridLabels);
   set("#setting-remember-view", "checked", values.rememberView);
 }
@@ -378,8 +545,14 @@ function shapeRow(shape) {
 // near what
 function orderedPoints() {
   renderOrderNote();
+  const order = Settings.get("pointOrder");
 
-  if (Settings.get("pointOrder") === "nearest") {
+  if (order === "here" && Here.active) {
+    return [...Point.points].sort(
+      (a, b) => Here.groundDistanceTo(a) - Here.groundDistanceTo(b) || a.id - b.id,
+    );
+  }
+  if (order === "nearest") {
     return Point.nearestFirst(map.homePointId);
   }
 
@@ -393,10 +566,22 @@ function orderedPoints() {
 
 function renderOrderNote() {
   const note = document.querySelector("#order-note");
-  const nearest = Settings.get("pointOrder") === "nearest";
-  document.querySelector("#point-order").value = Settings.get("pointOrder");
+  const order = Settings.get("pointOrder");
+  document.querySelector("#point-order").value = order;
 
-  if (!nearest || Point.points.length === 0) {
+  if (Point.points.length === 0) {
+    note.textContent = "";
+    return;
+  }
+
+  if (order === "here") {
+    note.textContent = Here.active
+      ? `Measured from where you are, ${Here.coordsText()}.`
+      : "Nowhere to measure from, so this is by name for now.";
+    return;
+  }
+
+  if (order !== "nearest") {
     note.textContent = "";
     return;
   }

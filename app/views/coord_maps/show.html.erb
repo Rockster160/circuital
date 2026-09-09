@@ -1,15 +1,17 @@
 <div class="full-page">
   <canvas id="coord-map"
           data-map="<%= @map.friendly_url %>"
+          data-map-id="<%= @map.id %>"
+          data-map-name="<%= @map.name %>"
+          data-world="<%= @map.world.friendly_url %>"
+          data-default-map="<%= @map == @map.world.default_map %>"
           data-axes="<%= @map.axes %>"
           data-elevation="<%= @map.elevation? %>"
-          data-dimension="<%= @map.dimension %>"
-          data-paired-dimension="<%= @map.paired_dimension %>"
-          data-coordinate-ratio="<%= @map.coordinate_ratio %>"
-          data-scale="<%= @map.overworld_scale %>"
+          data-scale="<%= @map.scale %>"
           data-points-url="<%= coord_map_coord_points_path(@map) %>"
           data-shapes-url="<%= coord_map_coord_shapes_path(@map) %>"
-          data-state-url="<%= state_coord_map_path(@map) %>"></canvas>
+          data-state-url="<%= state_coord_map_path(@map) %>"
+          data-here-url="<%= coord_map_here_path(@map) %>"></canvas>
 
   <div class="map-toolbar">
     <button type="button" class="map-tool" data-panel="#map-index" title="Points and shapes (i)">Points</button>
@@ -34,12 +36,14 @@
       <label for="point-order">Order</label>
       <select id="point-order" class="form-control">
         <option value="name">By name</option>
-        <option value="nearest">Nearest first</option>
+        <option value="nearest">Nearest first, from Home</option>
+        <option value="here">Nearest to Here</option>
       </select>
     </div>
     <p class="field-hint" id="order-note"></p>
 
     <div class="tag-filter" id="tag-filter"></div>
+    <div class="point-list" id="here-row"></div>
     <div class="point-list" id="point-list"></div>
 
     <div class="shape-section">
@@ -59,32 +63,25 @@
       <select id="setting-plane" class="form-control"></select>
     </div>
 
-    <% others = CoordMap.where.not(id: @map.id).order(:name) %>
-    <% if others.any? %>
-      <div class="field">
-        <label for="setting-overlay">Overlay another map</label>
-        <select id="setting-overlay" class="form-control">
-          <option value="">None</option>
-          <% others.each do |other| %>
-            <option value="<%= other.friendly_url %>"
-                    data-state-url="<%= state_coord_map_path(other) %>">
-              <%= other.name %><%= " (#{other.dimension})" if other.dimension.present? %>
-            </option>
-          <% end %>
-        </select>
-      </div>
+    <div class="field" id="overlay-field">
+      <label>Lay other maps of this world over this one</label>
+      <div class="overlay-list" id="overlay-list"></div>
+      <p class="field-hint" id="overlay-note"></p>
+    </div>
 
-      <div class="field" id="overlay-scale-field">
-        <label for="setting-overlay-scale">Overlay scale</label>
-        <select id="setting-overlay-scale" class="form-control">
-          <option value="">Work it out from the dimensions</option>
-          <option value="8">&times;8 &mdash; Nether coordinates into the Overworld</option>
-          <option value="1">&times;1 &mdash; use the coordinates as they are</option>
-          <option value="0.125">&divide;8 &mdash; Overworld coordinates into the Nether</option>
-        </select>
-        <p class="field-hint" id="overlay-note"></p>
+    <div class="field">
+      <label for="here-coords">Here</label>
+      <div class="here-row">
+        <input type="text" id="here-coords" class="form-control" placeholder="410 74 -2558">
+        <input type="text" id="here-yaw" class="form-control here-yaw" placeholder="yaw">
+        <button type="button" class="btn inline-btn" id="set-here">Set</button>
+        <button type="button" class="btn inline-btn" id="clear-here">Clear</button>
       </div>
-    <% end %>
+      <p class="field-hint" id="here-note"></p>
+    </div>
+
+    <label class="check"><input type="checkbox" id="setting-follow-here-pan"> Keep the map centred on you</label>
+    <label class="check"><input type="checkbox" id="setting-follow-here"> Turn the map to face the way you are looking</label>
 
     <div class="field">
       <label for="setting-grid-step">Grid lines</label>
@@ -158,6 +155,8 @@
       <dt>Right drag</dt><dd>Connect to another point, or make one</dd>
       <dt>Alt + click line</dt><dd>Delete that connection</dd>
       <dt>Enter</dt><dd>Fit everything on screen</dd>
+      <dt>Space</dt><dd>Centre on where you are, and follow</dd>
+      <dt>Click marker</dt><dd>Follow where you are again</dd>
       <dt>m</dt><dd>Measure distance between two spots</dd>
       <dt>c</dt><dd>Copy the hovered point's coordinates</dd>
       <dt>i / s / ?</dt><dd>Points, settings, this panel</dd>

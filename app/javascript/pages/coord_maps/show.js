@@ -6,6 +6,7 @@ import Point from "pages/coord_maps/point";
 import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
 import Labels from "pages/coord_maps/labels";
+import Here from "pages/coord_maps/here";
 import Map from "pages/coord_maps/map";
 import History from "pages/coord_maps/history";
 import Settings from "pages/coord_maps/settings";
@@ -30,10 +31,12 @@ fullCanvasTick("coord-map", {
     window.Point = Point;
     window.Shape = Shape;
     window.Overlay = Overlay;
+    window.Here = Here;
     window.compass = { centre: compassCentre, contains: compassContains };
     window.History = History;
 
     initPanels(map);
+    Overlay.restore();
     initPointForm();
     initShapeForm();
     initColorClipboard();
@@ -42,6 +45,7 @@ fullCanvasTick("coord-map", {
     Point.onChange((points, added) => History.noteCreated(added));
     Point.onState((data) => {
       map.adopt(data.map);
+      Here.adopt(data.map?.here);
       Shape.setShapes(data.shapes);
     });
   },
@@ -62,6 +66,7 @@ fullCanvasTick("coord-map", {
     Shape.draw();
     Overlay.draw();
     Point.draw();
+    Here.draw();
     map.drawOverlays();
 
     drawOrigin();
@@ -92,7 +97,7 @@ function drawOrigin() {
   ctx.globalAlpha = 1;
 }
 
-// Coordinates under the cursor, with the paired dimension worked out for you
+// Coordinates under the cursor, and where they fall on any map laid over this one
 function drawHover() {
   if (map.hoverX === null || map.hoverY === null) {
     return;
@@ -108,15 +113,16 @@ function drawHover() {
   map.upright(ctx, map.hoverX, map.hoverY, (lx, ly) => {
     ctx.fillText(`(${x}, ${v})`, lx + 12, ly + 6);
 
-    if (map.pairedDimension) {
-      ctx.globalAlpha = 0.6;
+    // Where the cursor falls on each map laid over this one
+    ctx.globalAlpha = 0.6;
+    Overlay.conversions().forEach((entry, index) => {
       ctx.fillText(
-        `${map.pairedDimension} ${map.convert(x)}, ${map.convert(v)}`,
+        `${entry.name} ${Overlay.toSource(entry, x)}, ${Overlay.toSource(entry, v)}`,
         lx + 12,
-        ly + 19,
+        ly + 19 + index * 12,
       );
-      ctx.globalAlpha = 1;
-    }
+    });
+    ctx.globalAlpha = 1;
   });
 }
 
@@ -209,6 +215,17 @@ Keyboard.on("Backspace", () => {
   Modal.hide();
   if (id) {
     destroyPoint(id);
+  }
+});
+
+Keyboard.on("Space", (evt) => {
+  if (typing() || Modal.shown()) {
+    return;
+  }
+  evt.preventDefault();
+
+  if (!Here.centre()) {
+    Toast.info("Nothing has said where you are yet");
   }
 });
 

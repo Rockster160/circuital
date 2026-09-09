@@ -19,21 +19,25 @@ export default class Map {
     // vertical axis is z for Minecraft-style maps and y for flat x/y ones.
     const data = canvas.dataset;
     this.key = data.map;
+    this.id = Number(data.mapId);
+    this.name = data.mapName;
+    this.world = data.world;
     this.axes = data.axes || "xz";
     this.defaultPlane = data.axes === "xy" ? "xy" : "xz";
     this.hasElevation = data.elevation === "true";
-    this.dimension = data.dimension || null;
-    this.pairedDimension = data.pairedDimension || null;
-    this.coordinateRatio = parseFloat(data.coordinateRatio) || 1;
+    // How many of the world's blocks one block of this map covers
     this.scale = parseFloat(data.scale) || 1;
 
     this.homePointId = null;
+    this.worldMaps = [];
 
     this.pointsUrl = data.pointsUrl;
     this.shapesUrl = data.shapesUrl;
     this.stateUrl = data.stateUrl;
+    this.hereUrl = data.hereUrl;
 
-    Settings.load(this.key);
+    // Its id first, then the names it used to be filed under
+    Settings.load([this.id, this.key, data.defaultMap === "true" ? this.world : null]);
 
     this.zoom = 1;
     this.x = -100;
@@ -64,6 +68,12 @@ export default class Map {
       return;
     }
     this.homePointId = state.home_point_id || null;
+    this.worldMaps = state.world?.maps || [];
+  }
+
+  // The rest of this world, which is all that can be laid over this map
+  get otherMaps() {
+    return (this.worldMaps || []).filter((other) => other.id !== this.id);
   }
 
   // The same world can be looked at down any pair of its axes. x/z is the map
@@ -406,12 +416,6 @@ export default class Map {
   // How many blocks across and down the window currently covers
   viewSpan() {
     return { width: this.widthFx, height: this.heightFy };
-  }
-
-  // The same place in the paired dimension. Minecraft floors when it divides
-  // by eight, so a portal built at the rounded coordinate would miss.
-  convert(val) {
-    return Math.floor(val * this.coordinateRatio);
   }
 
   drawLine(x1, y1, x2, y2) {

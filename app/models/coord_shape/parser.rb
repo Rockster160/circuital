@@ -100,12 +100,10 @@ class CoordShape
       end
     end
 
-    # Half a turn either way, so the number reads the way the game writes it
     def wrap(degrees)
-      ((degrees + 180) % 360) - 180
+      Coordinates.wrap_degrees(degrees)
     end
 
-    # The game measures its bearings from south, turning towards west
     def direction_for(bearing)
       return nil if bearing.nil?
 
@@ -114,11 +112,7 @@ class CoordShape
         return nil
       end
 
-      radians = bearing * Math::PI / 180
-
-      # Rounded because a right angle should come out as a clean 1 or 0, and
-      # nudged off -0.0 which is only confusing to read
-      [-Math.sin(radians), 0.0, Math.cos(radians)].map { |value| value.round(10) + 0.0 }
+      Coordinates.heading(bearing)
     end
 
     def parse_points

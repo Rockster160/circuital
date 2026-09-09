@@ -4,7 +4,7 @@ class CoordPointsApiTest < ActionDispatch::IntegrationTest
   include ActionCable::TestHelper
 
   setup do
-    @map = CoordMap.create!(name: "Api World", dimension: "overworld", axes: "xyz")
+    @map = CoordMap.create!(name: "Api World", axes: "xyz")
     @home = @map.coord_points.create!(x: 100, y: 70, z: -200, name: "Home", color: "#ff0000", shape: :circle)
   end
 

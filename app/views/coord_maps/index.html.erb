@@ -1,9 +1,30 @@
 <div class="container">
   <%= link_to "Create New Map", new_coord_map_path, class: :btn %>
 
-  <% @maps.each do |map| %>
-    <%= link_to coord_map_path(map), class: "item-card" do %>
-      <div class="item-title"><%= map.name %></div>
-    <% end %>
+  <% @worlds.each do |world| %>
+    <section class="world-group">
+      <h2 class="world-title">
+        <%= world.name %>
+        <span class="world-note"><%= pluralize(world.coord_maps.size, "map") %></span>
+      </h2>
+
+      <% world.coord_maps.sort_by { |map| [map.default_for_world? ? 0 : 1, map.id] }.each do |map| %>
+        <%= link_to coord_map_path(map), class: "item-card" do %>
+          <div class="item-title">
+            <span class="map-name"><%= map.name %></span>
+            <% if map.default_for_world? %>
+              <span class="map-tag">default</span>
+            <% end %>
+            <% if map.scale != 1 %>
+              <span class="map-tag">&times;<%= map.scale.to_i == map.scale ? map.scale.to_i : map.scale %></span>
+            <% end %>
+          </div>
+          <div class="item-content">
+            <%= pluralize(@point_counts.fetch(map.id, 0), "point") %>
+            &middot; <%= map.friendly_url %>
+          </div>
+        <% end %>
+      <% end %>
+    </section>
   <% end %>
 </div>

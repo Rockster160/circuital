@@ -11,6 +11,21 @@
 module Coordinates
   NUMBER = /-?\d+(?:\.\d+)?/
 
+  # Half a turn either way, the way the game writes a bearing
+  def self.wrap_degrees(degrees)
+    ((degrees.to_f + 180) % 360) - 180
+  end
+
+  # The game measures bearings from south, turning towards west: 0 is south,
+  # 90 west, 180 north and -90 east.
+  def self.heading(degrees)
+    return nil if degrees.nil?
+
+    radians = wrap_degrees(degrees) * Math::PI / 180
+
+    [-Math.sin(radians), 0.0, Math.cos(radians)].map { |value| value.round(10) + 0.0 }
+  end
+
   def self.parse(text, axes: "xyz")
     numbers = text.to_s.scan(NUMBER).map(&:to_f)
 

@@ -35,25 +35,42 @@ const DEFAULTS = {
   gridLabels: true,
   gridStep: "decimal",
   pointOrder: "name",
+  followHere: false,
+  followHerePan: false,
   rememberView: true,
   plane: null,
-  overlay: "",
+  overlays: [],
   view: null,
   tags: [],
 };
+
+function read(key) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(key) || "null");
+    return stored && typeof stored === "object" ? stored : null;
+  } catch {
+    return null;
+  }
+}
 
 export default class Settings {
   static #values = { ...DEFAULTS };
   static #key = "coord-map";
   static #callbacks = [];
 
-  static load(mapKey) {
-    Settings.#key = `coord-map:${mapKey || "default"}`;
-    try {
-      const stored = JSON.parse(localStorage.getItem(Settings.#key) || "{}");
-      Settings.#values = { ...DEFAULTS, ...stored };
-    } catch {
-      Settings.#values = { ...DEFAULTS };
+  // Settings are kept against the map's id, which never changes. Older ones
+  // were kept against its address, so anything found under a name the map used
+  // to answer to is adopted and written back under the id - renaming a map
+  // costs you nothing.
+  static load(candidates) {
+    const keys = [].concat(candidates).filter(Boolean).map((name) => `coord-map:${name}`);
+    Settings.#key = keys[0] || "coord-map:default";
+
+    const stored = keys.map(read).find(Boolean);
+    Settings.#values = { ...DEFAULTS, ...(stored || {}) };
+
+    if (stored) {
+      Settings.save();
     }
     Settings.#notify();
     return Settings.#values;

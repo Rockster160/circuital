@@ -21,3 +21,33 @@
   font-size: 1em;
   color: var(--text-color);
 }
+
+.world-group {
+  margin-top: 30px;
+}
+
+.world-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px;
+  font-size: 1.2em;
+  font-weight: normal;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #FFFFFF22;
+}
+
+.world-note {
+  font-size: 0.7em;
+  opacity: 0.6;
+}
+
+.map-tag {
+  font-size: 0.55em;
+  vertical-align: middle;
+  padding: 2px 7px;
+  margin-left: 6px;
+  border-radius: 999px;
+  border: 1px solid #FFFFFF33;
+  opacity: 0.75;
+}

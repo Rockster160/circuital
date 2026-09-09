@@ -2,12 +2,12 @@ require "application_system_test_case"
 
 class CoordMapsTest < ApplicationSystemTestCase
   setup do
-    @map = CoordMap.create!(name: "Test World", dimension: "overworld", axes: "xyz")
+    @map = CoordMap.create!(name: "Test World", axes: "xyz")
     @home = @map.coord_points.create!(x: 100, y: 70, z: -200, name: "Home", color: "#ff0000", shape: :circle, tags: "base, portal")
     @mine = @map.coord_points.create!(x: 400, y: 12, z: -600, name: "Deep Mine", color: "#00ff00", shape: :square, tags: "mine")
     @home.lines_from.create!(line_to: @mine)
 
-    @nether = CoordMap.create!(name: "Test Nether", dimension: "nether", axes: "xyz")
+    @nether = @map.world.coord_maps.create!(name: "Test Deep", axes: "xyz", scale: 8)
     @nether_hub = @nether.coord_points.create!(x: 100, y: 64, z: -200, name: "Hub", color: "#0000ff", shape: :star)
 
     # The browser is shared between tests, so clear anything an earlier test
@@ -47,6 +47,23 @@ class CoordMapsTest < ApplicationSystemTestCase
     yield
   end
 
+  # /map/everhaven is a world address, and the map it shows is called something
+  # else entirely - the points still have to arrive
+  test "a world's address shows its map, points and all" do
+    world = @map.world
+    world.coord_maps.create!(name: "Downstairs", axes: "xyz")
+    @map.update!(name: "Renamed Away")
+
+    visit "/map/#{world.friendly_url}"
+    wait_for_points
+
+    assert_equal @map.id, page.evaluate_script("window.map.id")
+    assert_selector "canvas#coord-map"
+    find(".map-tool[data-panel='#map-index']").click
+    assert_selector "#point-list .point-row", count: 2
+    assert_empty console_errors
+  end
+
   test "the map boots without console errors" do
     visit coord_map_path(@map)
 
@@ -54,7 +71,7 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert page.evaluate_script("!!window.map"), "the map never initialised"
     assert_equal "z", page.evaluate_script("window.map.verticalAxis")
     assert page.evaluate_script("window.map.hasElevation")
-    assert_equal "nether", page.evaluate_script("window.map.pairedDimension")
+
 
     assert_empty console_errors
   end
@@ -231,6 +248,28 @@ class CoordMapsTest < ApplicationSystemTestCase
 
     assert_in_delta before, after, 0.001
     assert_operator page.evaluate_script("window.map.zoom"), :>, 1
+  end
+
+  test "renaming a map keeps everything it was set up with" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    select "Paper", from: "setting-theme"
+    check "setting-compass"
+    assert_selector "body[data-map-contrast='light']"
+
+    # Renamed, so its address changes - and with it, the old key
+    was = @map.friendly_url
+    @map.update!(name: "Renamed Entirely")
+    assert_not_equal was, @map.reload.friendly_url
+
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    assert_equal "paper", page.evaluate_script("document.querySelector('#setting-theme').value"),
+                 "a rename should not dump the settings"
+    assert_selector "body[data-map-contrast='light']"
   end
 
   test "settings change the theme and stick across a reload" do
@@ -527,6 +566,245 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 0, Math.log2(page.evaluate_script("window.map.spacing()")) % 1
   end
 
+  test "where you are can be set, drawn, and cleared" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_text "Nothing has said where you are yet"
+
+    fill_in "here-coords", with: "410 74 -2558"
+    fill_in "here-yaw", with: "-90"
+    click_button "Set"
+
+    wait_until { page.evaluate_script("!!window.Here.state") }
+    assert_equal 410, page.evaluate_script("window.Here.state.x")
+    assert_equal(-90, page.evaluate_script("window.Here.state.yaw"))
+    # -90 is east, which points right across the screen
+    assert_in_delta 0, page.evaluate_script("window.Here.flatAngle()"), 0.0001
+    assert_text "410 74 -2558, facing -90°, just now"
+
+    # It sits at the top of the points list, and centres the map when clicked
+    find(".map-tool[data-panel='#map-index']").click
+    within("#here-row") do
+      assert_selector ".point-name", text: "Here"
+      assert_selector ".point-coords", text: "410 74 -2558 · facing -90°"
+      find(".point-label").click
+    end
+    assert_in_delta 410, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+    assert_in_delta(-2558, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5)
+
+    find(".map-tool[data-panel='#map-settings']").click
+
+    # It reaches a browser that was not the one that set it
+    assert_equal 410.0, @map.world.reload.here_x
+
+    click_button "Clear"
+    wait_until { !page.evaluate_script("!!window.Here.state") }
+    assert_text "Nothing has said where you are yet"
+    assert_nil @map.world.reload.here
+
+    find(".map-tool[data-panel='#map-index']").click
+    assert_no_selector "#here-row .point-row", visible: :all
+    assert_empty console_errors
+  end
+
+  test "a position on an overlaid map shows through onto this one" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    # On the other map of this world, which is not being shown
+    page.execute_script(%{window.Here.push({ coords: "100 64 -200", yaw: -90, map: "#{@nether.name}" })})
+    wait_until { page.evaluate_script("window.Here.known") }
+
+    assert_not page.evaluate_script("window.Here.onThisMap")
+    assert_not page.evaluate_script("window.Here.active"), "nowhere to draw it yet"
+    assert_nil page.evaluate_script("window.Here.plane()")
+
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_text "on #{@nether.name} — lay that map over this one to see it"
+
+    # Laying that map over this one brings it into view, scaled the same way
+    # that map's points are
+    check "Test Deep — ×8"
+    wait_until { page.evaluate_script("window.Here.active") }
+
+    assert_equal 800, page.evaluate_script("window.Here.plane()[0]")
+    assert_equal(-1600, page.evaluate_script("window.Here.plane()[1]"))
+    assert_text "shown here scaled"
+
+    # And it is listed, saying where it really is
+    find(".map-tool[data-panel='#map-index']").click
+    within("#here-row") do
+      assert_selector ".point-name", text: "Here"
+      assert_selector ".point-coords", text: "100 64 -200"
+      assert_selector ".point-notes", text: "on #{@nether.name}"
+    end
+
+    # Taking that map away takes the marker with it
+    find(".map-tool[data-panel='#map-settings']").click
+    uncheck "Test Deep — ×8"
+    assert_not page.evaluate_script("window.Here.active")
+    assert page.evaluate_script("window.Here.known"), "still known, just nowhere to show it"
+    assert_empty console_errors
+  end
+
+  test "the list can be ordered by what is closest to you" do
+    @map.coord_points.create!(x: 9000, y: 70, z: -200, name: "Far", color: "#fff", shape: :circle)
+
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points(3)
+
+    find(".map-tool[data-panel='#map-settings']").click
+    fill_in "here-coords", with: "420 12 -600"
+    click_button "Set"
+    wait_until { page.evaluate_script("!!window.Here.state") }
+
+    find(".map-tool[data-panel='#map-index']").click
+    select "Nearest to Here", from: "point-order"
+
+    assert_text "Measured from where you are"
+    assert_equal ["Deep Mine", "Home", "Far"], listed_names
+
+    # With nothing to measure from it says so rather than pretending
+    find(".map-tool[data-panel='#map-settings']").click
+    click_button "Clear"
+    wait_until { !page.evaluate_script("!!window.Here.state") }
+    find(".map-tool[data-panel='#map-index']").click
+    assert_text "Nowhere to measure from, so this is by name for now"
+  end
+
+  test "a position streamed over the socket comes straight back" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script(<<~'JS')
+      window.Here.push({ coords: "410 74 -2558", yaw: -90 });
+    JS
+
+    wait_until { page.evaluate_script("!!window.Here.state") }
+    assert_equal 410, page.evaluate_script("window.Here.state.x")
+    assert_equal(-90, page.evaluate_script("window.Here.state.yaw"))
+    assert_equal @map.name, page.evaluate_script("window.Here.state.map")
+    assert page.evaluate_script("!!window.Here.state.at"), "and when it was set"
+    assert_equal 410.0, @map.world.reload.here_x
+
+    # A burst is handled concurrently, so the pushes are stamped on the way out
+    # and the newest wins however they land
+    page.execute_script(<<~'JS')
+      const start = Date.now();
+      [1, 2, 3, 4, 5].forEach((n) =>
+        window.Here.push({ x: n * 100, y: 64, z: 0, at: start + n * 1000 }),
+      );
+    JS
+    wait_until { page.evaluate_script("window.Here.state.x") == 500 }
+    sleep 0.4
+    assert_equal 500.0, @map.world.reload.here_x, "the newest one wins, whatever order they landed in"
+    assert_equal 500, page.evaluate_script("window.Here.state.x")
+    assert_empty console_errors
+  end
+
+  test "moving to another map in the world takes you off this one" do
+    other = @map.world.coord_maps.create!(name: "Downstairs", axes: "xyz")
+
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script('window.Here.push({ x: 1, y: 2, z: 3 })')
+    wait_until { page.evaluate_script("!!window.Here.state") }
+
+    page.execute_script(%{window.Here.push({ x: 9, y: 9, z: 9, map: "#{other.name}" })})
+    wait_until { !page.evaluate_script("!!window.Here.state") }
+
+    # It is still known, just not here
+    assert_equal other.id, @map.world.reload.here_map_id
+  end
+
+  test "the map keeps you in view until it is dragged, then you can pick it up again" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    check "setting-follow-here-pan"
+
+    page.execute_script('window.Here.push({ x: 4000, y: 64, z: -4000 })')
+    wait_until { page.evaluate_script("!!window.Here.state") }
+    wait_until { (page.evaluate_script("window.map.absX(window.map.width / 2)") - 4000).abs < 5 }
+    assert_in_delta(-4000, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5)
+
+    # Taking the map somewhere yourself stops it
+    find(".panel-close").click
+    canvas = find("canvas#coord-map")
+    page.driver.browser.action
+        .move_to(canvas.native, -300, -200)
+        .pointer_down(:left)
+        .move_by(90, 60)
+        .move_by(90, 60)
+        .pointer_up(:left)
+        .perform
+
+    assert_selector ".toast", text: "No longer following where you are"
+    assert_not page.evaluate_script("JSON.parse(localStorage.getItem('coord-map:#{@map.id}')).followHerePan")
+
+    # Clicking the marker picks it back up
+    page.execute_script(<<~'JS')
+      const [x, y] = window.map.screen(window.Here.state.x, window.Here.state.z);
+      window.map.canvas.dispatchEvent(new MouseEvent("mousedown", {
+        bubbles: true, button: 0, clientX: x, clientY: y,
+      }));
+    JS
+    assert_selector ".toast", text: "Following where you are again"
+    assert_in_delta 4000, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+    assert_empty console_errors
+  end
+
+  test "space centres on where you are" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script('window.Here.push({ x: -2500, y: 64, z: 800 })')
+    wait_until { page.evaluate_script("!!window.Here.state") }
+
+    find("canvas#coord-map").click
+    find("body").send_keys(:space)
+
+    wait_until { (page.evaluate_script("window.map.absX(window.map.width / 2)") + 2500).abs < 5 }
+    assert_in_delta 800, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5
+  end
+
+  test "the map can turn to follow the way you are facing" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+
+    fill_in "here-coords", with: "0 64 0"
+    fill_in "here-yaw", with: "0"
+    click_button "Set"
+    wait_until { page.evaluate_script("!!window.Here.state") }
+    assert_equal 0, page.evaluate_script("window.map.rotation"), "not following yet"
+
+    check "setting-follow-here"
+    # Facing south, so the map turns right round to put south at the top
+    assert_in_delta Math::PI, page.evaluate_script("window.map.rotation").abs, 0.0001
+
+    # Moving turns it again
+    page.execute_script(<<~'JS')
+      fetch(window.map.hereUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coords: "0 64 0", yaw: -90, map: window.map.name, at: Date.now() }),
+      });
+    JS
+    wait_until { (page.evaluate_script("window.map.rotation") + Math::PI / 2).abs < 0.0001 }
+    assert_in_delta(-Math::PI / 2, page.evaluate_script("window.map.rotation"), 0.0001)
+
+    # Turning it by hand takes the wheel back
+    turn_map(from: [900, 500], to: [500, 900])
+    assert_selector ".toast", text: "No longer following"
+    # The settings panel is still open from earlier in the test
+    assert_not find("#setting-follow-here").checked?
+    assert_empty console_errors
+  end
+
   test "the compass says which way the map is facing" do
     visit coord_map_path(@map)
     wait_for_points
@@ -806,83 +1084,76 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_empty @map.coord_shapes
   end
 
-  test "the nether can be laid over the overworld at eight to one" do
+  test "other maps of the world can be laid over this one, and follow along" do
     visit coord_map_path(@map)
     wait_for_points
     find(".map-tool[data-panel='#map-settings']").click
 
-    select "Test Nether (nether)", from: "setting-overlay"
-    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
+    # Only this world's other maps, and only them
+    assert_selector "#overlay-list .check", count: 1
+    assert_text "Test Deep — ×8"
 
-    assert_equal 8, page.evaluate_script("window.Overlay.factor")
-    assert_equal 800, page.evaluate_script("window.Overlay.points[0].x")
-    assert_equal(-1600, page.evaluate_script("window.Overlay.points[0].z"))
-    assert_equal 64, page.evaluate_script("window.Overlay.points[0].y"), "height does not scale"
-    assert_text "1 point from Test Nether, at ×8, worked out from the dimensions — nether into overworld"
+    check "Test Deep — ×8"
+    # The entry appears at once; its scale and points arrive with the first
+    # message on that map's own channel
+    wait_until { page.evaluate_script("window.Overlay.entries[0]?.points.length") == 1 }
+    assert_equal 8, page.evaluate_script("window.Overlay.entries[0].factor")
+    assert_equal 800, page.evaluate_script("window.Overlay.entries[0].points[0].x")
+    assert_equal(-1600, page.evaluate_script("window.Overlay.entries[0].points[0].z"))
+    assert_equal 64, page.evaluate_script("window.Overlay.entries[0].points[0].y"), "height does not scale"
+    assert_text "1 map laid over this one"
 
     # It is only shown, never mixed in with this map's own points
     assert_equal 2, page.evaluate_script("window.Point.points.length")
 
+    # A change on the overlaid map arrives without a reload. Changes are
+    # announced when they are made through the app, so the test does both.
+    @nether_hub.update!(name: "Renamed Hub", color: "#123456")
+    MapChannel.broadcast(@nether.friendly_url)
+
+    wait_until { page.evaluate_script("window.Overlay.entries[0].points[0].name") == "Renamed Hub" }
+    assert_equal "Renamed Hub", page.evaluate_script("window.Overlay.entries[0].points[0].name")
+    assert_equal "#123456", page.evaluate_script("window.Overlay.entries[0].points[0].color")
+
+    # ...including a point appearing on it, and a line drawn to it
+    other = @nether.coord_points.create!(x: 20, y: 64, z: -30, name: "New Over There", color: "#fff", shape: :circle)
+    @nether_hub.lines_from.create!(line_to: other)
+    MapChannel.broadcast(@nether.friendly_url)
+
+    wait_until { page.evaluate_script("window.Overlay.entries[0].points.length") == 2 }
+    assert_equal [other.id],
+                 page.evaluate_script("window.Overlay.entries[0].points[0].line_to_ids")
+
     # And it survives a reload
     visit coord_map_path(@map)
-    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
-    assert_equal 800, page.evaluate_script("window.Overlay.points[0].x")
+    wait_until { page.evaluate_script("window.Overlay.entries[0]?.points.length") == 2 }
+    assert_equal 8, page.evaluate_script("window.Overlay.entries[0].factor")
 
     find(".map-tool[data-panel='#map-settings']").click
-    select "None", from: "setting-overlay"
-    assert_equal 0, page.evaluate_script("window.Overlay.points.length")
+    uncheck "Test Deep — ×8"
+    assert_equal 0, page.evaluate_script("window.Overlay.entries.length")
     assert_empty console_errors
   end
 
-  test "the overlay scale can be set by hand when the dimensions are wrong" do
-    visit coord_map_path(@map)
-    wait_for_points
-    find(".map-tool[data-panel='#map-settings']").click
-
-    # No overlay, nothing to scale
-    assert_selector "#overlay-scale-field.hidden", visible: :all
-
-    select "Test Nether (nether)", from: "setting-overlay"
-    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
-    assert_selector "#overlay-scale-field:not(.hidden)"
-    assert_equal 8, page.evaluate_script("window.Overlay.factor")
-
-    select "×1 — use the coordinates as they are", from: "setting-overlay-scale"
-    assert_equal 1, page.evaluate_script("window.Overlay.factor")
-    assert_equal 100, page.evaluate_script("window.Overlay.points[0].x"), "shown where it says it is"
-    assert_text "at the same coordinates, chosen by hand"
-    # The suggestion is still there to go back to
-    assert_equal 8, page.evaluate_script("window.Overlay.autoFactor")
-
-    # And the choice survives a reload
-    visit coord_map_path(@map)
-    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
-    assert_equal 1, page.evaluate_script("window.Overlay.factor")
-
-    # Going back to automatic restores the dimensions' answer
-    find(".map-tool[data-panel='#map-settings']").click
-    select "Work it out from the dimensions", from: "setting-overlay-scale"
-    assert_equal 8, page.evaluate_script("window.Overlay.factor")
-    assert_empty console_errors
-  end
-
-  test "picking a different map forgets the scale chosen for the last one" do
-    other = CoordMap.create!(name: "Test Other", dimension: "nether", axes: "xyz")
-    other.coord_points.create!(x: 10, y: 64, z: -20, name: "Elsewhere", color: "#0f0", shape: :circle)
+  test "several maps can be laid over at once" do
+    third = @map.world.coord_maps.create!(name: "Test Third", axes: "xyz", scale: 2)
+    third.coord_points.create!(x: 50, y: 64, z: -50, name: "Third Thing", color: "#fff", shape: :circle)
 
     visit coord_map_path(@map)
     wait_for_points
     find(".map-tool[data-panel='#map-settings']").click
 
-    select "Test Nether (nether)", from: "setting-overlay"
-    wait_until { page.evaluate_script("window.Overlay.points.length") == 1 }
-    select "×1 — use the coordinates as they are", from: "setting-overlay-scale"
-    assert_equal 1, page.evaluate_script("window.Overlay.factor")
+    check "Test Deep — ×8"
+    check "Test Third — ×2"
+    wait_until { page.evaluate_script("window.Overlay.entries.every((e) => e.points.length > 0)") &&
+                 page.evaluate_script("window.Overlay.entries.length") == 2 }
 
-    select "Test Other (nether)", from: "setting-overlay"
-    wait_until { page.evaluate_script("window.Overlay.source.friendly_url") == other.friendly_url }
-    assert_equal 8, page.evaluate_script("window.Overlay.factor"), "a scale set for one map is not carried to the next"
-    assert_equal "", page.evaluate_script("document.querySelector('#setting-overlay-scale').value")
+    assert_text "2 maps laid over this one"
+    assert_equal [2, 8], page.evaluate_script("window.Overlay.entries.map((e) => e.factor)").sort
+    assert_equal 100, page.evaluate_script(
+      "window.Overlay.entries.find((e) => e.factor === 2).points[0].x",
+    )
+    assert_empty console_errors
   end
 
   private

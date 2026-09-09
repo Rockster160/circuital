@@ -549,17 +549,6 @@ export default class Point {
     return parts.map((part) => round(part) ?? "~").join(" ");
   }
 
-  convertedLabel() {
-    const map = this.map;
-    if (!map.pairedDimension) {
-      return "";
-    }
-    // Only the horizontal coordinates scale between dimensions - height does not
-    const coords = [this.x, this.z].filter((value) => value !== null && value !== undefined);
-
-    return `${map.pairedDimension}: ${coords.map((value) => map.convert(value)).join(", ")}`;
-  }
-
   coordsText() {
     return `(${this.copyText().replace(/ /g, ", ")})`;
   }

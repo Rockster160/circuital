@@ -1,6 +1,7 @@
 import Point from "pages/coord_maps/point";
 import Map from "pages/coord_maps/map";
 import Modal from "components/modal";
+import Overlay from "pages/coord_maps/overlay";
 import { connectPoints, disconnectPoints, copyText } from "pages/coord_maps/actions";
 
 const COORD_FIELDS = ["x", "y", "z"];
@@ -69,7 +70,7 @@ function render(id) {
 
   renderTagSuggestions();
   renderReadout();
-  document.querySelector("#point-converted").textContent = point ? point.convertedLabel() : "";
+  document.querySelector("#point-converted").textContent = convertedLabel(point);
 
   // A point has to exist before anything can be joined to it
   document.querySelector(".connection-add").classList.toggle("hidden", !point);
@@ -77,6 +78,23 @@ function render(id) {
 
   renderConnectionTargets(point);
   renderConnections(point);
+}
+
+// Where this point falls on each map laid over this one
+function convertedLabel(point) {
+  if (!point) {
+    return "";
+  }
+
+  return Overlay.conversions()
+    .map((entry) => {
+      const across = [point.x, point.z]
+        .filter((value) => value !== null && value !== undefined)
+        .map((value) => Overlay.toSource(entry, value));
+
+      return `${entry.name}: ${across.join(", ")}`;
+    })
+    .join("   ");
 }
 
 function renderTagSuggestions() {

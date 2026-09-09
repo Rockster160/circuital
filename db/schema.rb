@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_09_08_130000) do
+ActiveRecord::Schema[8.0].define(version: 2026_09_09_140001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -34,10 +34,12 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_08_130000) do
     t.datetime "updated_at", null: false
     t.text "friendly_url"
     t.text "axes", default: "xyz", null: false
-    t.text "dimension"
     t.bigint "home_point_id"
+    t.bigint "world_id"
+    t.float "scale", default: 1.0, null: false
     t.index ["friendly_url"], name: "index_coord_maps_on_friendly_url", unique: true
     t.index ["home_point_id"], name: "index_coord_maps_on_home_point_id"
+    t.index ["world_id"], name: "index_coord_maps_on_world_id"
   end
 
   create_table "coord_points", force: :cascade do |t|
@@ -95,9 +97,27 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_08_130000) do
     t.datetime "updated_at", null: false
   end
 
+  create_table "worlds", force: :cascade do |t|
+    t.text "name"
+    t.text "friendly_url"
+    t.float "here_x"
+    t.float "here_y"
+    t.float "here_z"
+    t.float "here_yaw"
+    t.datetime "here_at"
+    t.bigint "here_map_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "default_map_id"
+    t.index ["default_map_id"], name: "index_worlds_on_default_map_id"
+    t.index ["friendly_url"], name: "index_worlds_on_friendly_url", unique: true
+  end
+
   add_foreign_key "coord_lines", "coord_points", column: "line_from_id"
   add_foreign_key "coord_lines", "coord_points", column: "line_to_id"
   add_foreign_key "coord_maps", "coord_points", column: "home_point_id", on_delete: :nullify
+  add_foreign_key "coord_maps", "worlds"
   add_foreign_key "coord_points", "coord_maps"
   add_foreign_key "coord_shapes", "coord_maps"
+  add_foreign_key "worlds", "coord_maps", column: "default_map_id", on_delete: :nullify
 end

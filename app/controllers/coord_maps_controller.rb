@@ -1,17 +1,20 @@
 class CoordMapsController < ApplicationController
+  include WorldScoped
+
 
   def index
-    @maps = CoordMap.all
+    @worlds = World.includes(:coord_maps).order(:name)
+    @point_counts = CoordPoint.group(:coord_map_id).count
   end
 
   def show
-    @map = CoordMap.find_by!(friendly_url: params[:id])
+    @map = shown_map
   end
 
   # Everything the canvas needs, used to resync after a failed write and to
   # lay one map over another.
   def state
-    render json: MapChannel.payload(CoordMap.find_by!(friendly_url: params[:id]))
+    render json: MapChannel.payload(shown_map)
   end
 
   def new
@@ -21,7 +24,7 @@ class CoordMapsController < ApplicationController
   end
 
   def edit
-    @map = CoordMap.find_by!(friendly_url: params[:id])
+    @map = shown_map
 
     render :form
   end
@@ -37,7 +40,7 @@ class CoordMapsController < ApplicationController
   end
 
   def update
-    @map = CoordMap.find_by!(friendly_url: params[:id])
+    @map = shown_map
 
     if @map.update(map_params)
       redirect_to coord_map_path(@map)
@@ -48,7 +51,14 @@ class CoordMapsController < ApplicationController
 
   private
 
+  # An address under /map names a map, or a world - and a world shows the map
+  # it counts as its default
+  def shown_map
+    addressed_map || world.default_map ||
+      raise(ActiveRecord::RecordNotFound, "#{slug} has no maps yet")
+  end
+
   def map_params
-    params.require(:coord_map).permit(:name, :axes, :dimension)
+    params.require(:coord_map).permit(:name, :axes, :scale, :world_id, :default)
   end
 end

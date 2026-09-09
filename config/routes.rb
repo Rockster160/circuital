@@ -10,6 +10,7 @@ Rails.application.routes.draw do
 
   resources :coord_maps, path: :map do
     get :state, on: :member
+    resource :here, only: [:create, :update, :destroy]
     resources :coord_points
     resources :coord_shapes
   end
