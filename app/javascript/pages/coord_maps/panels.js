@@ -6,6 +6,7 @@ import History from "pages/coord_maps/history";
 import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
 import Here from "pages/coord_maps/here";
+import Hidden from "pages/coord_maps/hidden";
 import Toast from "components/toast";
 import fetchJson from "components/fetchJson";
 import shapeIcon from "pages/coord_maps/shape_icon";
@@ -29,6 +30,11 @@ export function initPanels(instance) {
     renderPoints();
   });
   Shape.onChange(renderShapes);
+  Hidden.onChange(() => {
+    renderHiddenCount();
+    renderPoints();
+    renderShapes();
+  });
   Filter.onChange(() => {
     renderTags();
     renderPoints();
@@ -42,6 +48,7 @@ export function initPanels(instance) {
 
   syncSettingsInputs();
   applyChrome();
+  renderHiddenCount();
   renderHistory();
   renderShapes();
   bindOverlay();
@@ -129,6 +136,7 @@ function bindToolbar(map) {
     );
   });
 
+  document.querySelector("#show-hidden").addEventListener("click", () => Hidden.showAll());
   document.querySelector("#measure-tool").addEventListener("click", () => toggleMeasure(map));
   document.querySelector("#undo-btn").addEventListener("click", () => History.undo());
   document.querySelector("#redo-btn").addEventListener("click", () => History.redo());
@@ -422,6 +430,19 @@ function syncSettingsInputs() {
   set("#setting-remember-view", "checked", values.rememberView);
 }
 
+// In the panel's own header, where it holds its place whether or not anything
+// is hidden - appearing above the list would shove the row you just clicked
+// out from under the cursor.
+function renderHiddenCount() {
+  const button = document.querySelector("#show-hidden");
+  if (!button) {
+    return;
+  }
+
+  button.textContent = `show ${Hidden.count} hidden`;
+  button.style.visibility = Hidden.count > 0 ? "visible" : "hidden";
+}
+
 function renderHistory() {
   const undo = document.querySelector("#undo-btn");
   const redo = document.querySelector("#redo-btn");
@@ -503,8 +524,9 @@ function renderShapes() {
 }
 
 function shapeRow(shape) {
+  const hidden = Hidden.shape(shape.id);
   const row = document.createElement("div");
-  row.className = "point-row";
+  row.className = `point-row${hidden ? " off" : ""}`;
 
   const swatch = document.createElement("span");
   swatch.className = "shape-swatch";
@@ -533,6 +555,7 @@ function shapeRow(shape) {
   row.appendChild(label);
   row.appendChild(
     rowActions([
+      [eyeIcon(hidden), hidden ? "Show on the map" : "Hide from the map", () => Hidden.toggleShape(shape.id)],
       ["✎", "Edit", () => openShape(shape)],
       ["✕", "Delete", () => destroyShape(shape)],
     ]),
@@ -603,8 +626,9 @@ function matchesQuery(point) {
 }
 
 function pointRow(point) {
+  const hidden = Hidden.point(point.id);
   const row = document.createElement("div");
-  row.className = `point-row${Filter.faded(point) ? " dimmed" : ""}`;
+  row.className = `point-row${Filter.faded(point) ? " dimmed" : ""}${hidden ? " off" : ""}`;
 
   row.appendChild(shapeIcon(point));
 
@@ -643,6 +667,7 @@ function pointRow(point) {
   row.appendChild(label);
   row.appendChild(
     rowActions([
+      [eyeIcon(hidden), hidden ? "Show on the map" : "Hide from the map", () => Hidden.togglePoint(point.id)],
       ["✎", "Edit", () => Point.edit(point)],
       ["⧉", "Copy coordinates", () => copyPoint(point)],
       ["✕", "Delete", () => destroyPoint(point.id)],
@@ -675,10 +700,40 @@ function rowActions(actions) {
     const button = document.createElement("button");
     button.type = "button";
     button.title = title;
-    button.textContent = glyph;
+    if (glyph instanceof Node) {
+      button.appendChild(glyph);
+    } else {
+      button.textContent = glyph;
+    }
     button.addEventListener("click", handler);
     host.appendChild(button);
   });
 
   return host;
+}
+
+// An eye, struck through when the thing is off the map
+function eyeIcon(hidden) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", 14);
+  svg.setAttribute("height", 14);
+  svg.classList.add("eye-icon");
+
+  const draw = (name, attrs) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+    node.setAttribute("fill", "none");
+    node.setAttribute("stroke", "currentColor");
+    node.setAttribute("stroke-width", 1.4);
+    svg.appendChild(node);
+  };
+
+  draw("path", { d: "M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8Z" });
+  draw("circle", { cx: 8, cy: 8, r: 2.1 });
+  if (hidden) {
+    draw("path", { d: "M2.5 13.5 13.5 2.5" });
+  }
+
+  return svg;
 }

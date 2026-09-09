@@ -7,6 +7,7 @@ import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
 import Labels from "pages/coord_maps/labels";
 import Here from "pages/coord_maps/here";
+import Hidden from "pages/coord_maps/hidden";
 import Map from "pages/coord_maps/map";
 import History from "pages/coord_maps/history";
 import Settings from "pages/coord_maps/settings";
@@ -41,6 +42,7 @@ fullCanvasTick("coord-map", {
     initShapeForm();
     initColorClipboard();
     Filter.restore();
+    Hidden.restore();
 
     Point.onChange((points, added) => History.noteCreated(added));
     Point.onState((data) => {

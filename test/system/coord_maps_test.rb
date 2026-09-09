@@ -208,6 +208,64 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_nil @map.reload.home_point_id
   end
 
+  test "a point can be taken off the map and put back" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    assert_equal 2, page.evaluate_script("window.Point.shown.length")
+
+    row = find(".point-row", text: "Deep Mine")
+    row.hover
+    row.find("button[title='Hide from the map']").click
+
+    assert_selector ".point-row.off", text: "Deep Mine"
+    assert_equal 1, page.evaluate_script("window.Point.shown.length")
+    assert_equal "Home", page.evaluate_script("window.Point.shown[0].name")
+    assert_equal 2, page.evaluate_script("window.Point.points.length"), "still there, just not drawn"
+    assert_equal 2, @map.coord_points.count, "and certainly not deleted"
+
+    # It is still listed, so it can be brought back. The way back sits in the
+    # panel header, holding its place, so hiding a row never shifts the list
+    # out from under the cursor.
+    assert_selector ".point-row", text: "Deep Mine"
+    assert_selector "#show-hidden", text: "show 1 hidden"
+
+    # Remembered across a reload
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+    assert_equal 1, page.evaluate_script("window.Point.shown.length")
+
+    find("#show-hidden").click
+    assert_no_selector ".point-row.off"
+    assert_equal 2, page.evaluate_script("window.Point.shown.length")
+    assert_empty console_errors
+  end
+
+  test "a shape can be taken off the map too" do
+    @map.coord_shapes.create!(kind: :polygon, name: "Zone", color: "#4488ff",
+                              definition: "0 0\n100 0\n100 100")
+
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+    wait_until { page.evaluate_script("window.Shape.shapes.length") == 1 }
+
+    row = find("#shape-list .point-row", text: "Zone")
+    row.hover
+    row.find("button[title='Hide from the map']").click
+
+    assert_selector "#shape-list .point-row.off", text: "Zone"
+    assert_equal 1, page.evaluate_script("window.Shape.shapes.length"), "still known"
+    assert_equal 1, @map.coord_shapes.count
+
+    row = find("#shape-list .point-row", text: "Zone")
+    row.hover
+    row.find("button[title='Show on the map']").click
+    assert_no_selector "#shape-list .point-row.off"
+  end
+
   test "the points index lists, filters and jumps" do
     visit coord_map_path(@map)
     find(".map-tool[data-panel='#map-index']").click

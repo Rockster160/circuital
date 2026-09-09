@@ -3,6 +3,7 @@ import Toast from "components/toast";
 import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
 import Filter from "pages/coord_maps/filter";
+import Hidden from "pages/coord_maps/hidden";
 import Labels from "pages/coord_maps/labels";
 import fetchJson from "components/fetchJson";
 
@@ -93,7 +94,7 @@ export default class Point {
   // The point you can see is the one you get: when several overlap, the one
   // drawn on top wins the click.
   static at(h, v) {
-    const hits = this.points.filter((point) => {
+    const hits = this.shown.filter((point) => {
       const { h1, h2, v1, v2 } = point.outerBounds();
       return h >= h1 && h <= h2 && v >= v1 && v <= v2;
     });
@@ -108,10 +109,11 @@ export default class Point {
     const tolerance = 6 * Map.instance.invZoom;
     let closest = null;
 
-    this.points.forEach((point) => {
+    this.shown.forEach((point) => {
       point.line_to_ids.forEach((id) => {
         const other = Point.find(id);
-        if (!other) {
+        // A line to something taken off the map is not there either
+        if (!other || Hidden.point(other.id)) {
           return;
         }
         const distance = distanceToSegment(h, v, point, other);
@@ -177,6 +179,11 @@ export default class Point {
 
   static get home() {
     return Point.find(Map.instance.homePointId);
+  }
+
+  // Everything that is actually on the map right now
+  static get shown() {
+    return Point.points.filter((point) => !Hidden.point(point.id));
   }
 
   static allTags() {
@@ -372,13 +379,14 @@ export default class Point {
   static drawables() {
     const items = [];
 
-    this.points.forEach((point) => {
+    this.shown.forEach((point) => {
       const faded = Filter.faded(point);
       items.push({ line: false, point, faded, depth: point.depth, pinned: point.pinned });
 
       point.line_to_ids.forEach((id) => {
         const other = Point.find(id);
-        if (!other) {
+        // A line only exists while both ends are on the map
+        if (!other || Hidden.point(other.id)) {
           return;
         }
         items.push({
@@ -468,7 +476,7 @@ export default class Point {
     const ctx = Map.instance.ctx;
     const fade = Settings.get("fade") / 100;
 
-    Point.points.forEach((point) => {
+    Point.shown.forEach((point) => {
       const marker = Point.edgeMarker(point);
       if (!marker) {
         return;

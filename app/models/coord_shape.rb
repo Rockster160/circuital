@@ -51,6 +51,16 @@ class CoordShape < ApplicationRecord
     geometry&.dig("points") || []
   end
 
+  # Points from somewhere other than the box someone typed in - an import, a
+  # paste, another map - written out as the definition so there is still only
+  # one thing anything has to read. Each one is a pair or a triple, or a line
+  # of text if that is what the caller already has.
+  def points=(coordinates)
+    self.definition = Array(coordinates).map { |point|
+      point.is_a?(::String) ? point : Array(point).compact.join(" ")
+    }.join("\n")
+  end
+
   def formula?
     geometry&.dig("type") == "formula"
   end

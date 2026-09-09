@@ -1,6 +1,7 @@
 import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
 import Labels from "pages/coord_maps/labels";
+import Hidden from "pages/coord_maps/hidden";
 import Toast from "components/toast";
 import fetchJson from "components/fetchJson";
 
@@ -82,9 +83,11 @@ export default class Shape {
   // way to tell what it is, whereas an area is already outlined on the map and
   // its name can shuffle along to a clear line.
   static draw() {
-    Shape.shapes.forEach((shape) => shape.draw());
+    const shown = Shape.shapes.filter((shape) => !Hidden.shape(shape.id));
 
-    Shape.shapes.forEach((shape) => {
+    shown.forEach((shape) => shape.draw());
+
+    shown.forEach((shape) => {
       const box = shape.labelBox(Map.instance.ctx);
       if (box) {
         Labels.add({

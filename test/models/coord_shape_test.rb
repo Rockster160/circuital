@@ -220,6 +220,28 @@ class CoordShapeTest < ActiveSupport::TestCase
     assert_equal "cleared for building", shape.reload.notes
   end
 
+  test "points can be handed over as numbers instead of typed out" do
+    shape = build(kind: :polygon, points: [[0, 0], [500, 70, 0], [500, 500]])
+
+    assert shape.valid?, shape.errors.full_messages.inspect
+    assert_equal [[0, nil, 0], [500, 70, 0], [500, nil, 500]], shape.geometry["points"]
+  end
+
+  test "a point already written as a line is left as it is" do
+    shape = build(kind: :polygon, points: ["1245 70 -3278", [1173, -3385], [-1510, -7777]])
+
+    assert shape.valid?, shape.errors.full_messages.inspect
+    assert_equal [1245, 70, -3278], shape.points.first
+  end
+
+  test "a missing height leaves a pair, which the map reads by its own axes" do
+    shape = build(kind: :polygon, points: [[0, nil, 0], [1, nil, 1], [2, nil, 2]])
+
+    assert_equal "0 0\n1 1\n2 2", shape.definition
+    assert shape.valid?, shape.errors.full_messages.inspect
+    assert_equal [[0, nil, 0], [1, nil, 1], [2, nil, 2]], shape.points
+  end
+
   private
 
   def build(attrs)

@@ -55,6 +55,23 @@ class CoordMap < ApplicationRecord
     friendly_url || id.to_s
   end
 
+  # Shapes from somewhere other than the form - a scrape, an export, a file
+  # someone has - each given as the attributes a shape is made of, points and
+  # all. Anything already here under the same name is redrawn in place, so an
+  # import run again leaves one of each rather than a second copy on top.
+  def import_shapes(shapes)
+    transaction do
+      Array(shapes).map do |attributes|
+        attributes = attributes.to_h.symbolize_keys
+        named = attributes[:name].presence
+
+        shape = named ? coord_shapes.find_or_initialize_by(name: named) : coord_shapes.new
+        shape.update!(attributes)
+        shape
+      end
+    end
+  end
+
   # The world axis drawn down the screen
   def vertical_axis
     axes.include?("z") ? "z" : "y"

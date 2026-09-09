@@ -42,6 +42,7 @@ const DEFAULTS = {
   overlays: [],
   view: null,
   tags: [],
+  hidden: { points: [], shapes: [] },
 };
 
 function read(key) {

@@ -142,6 +142,28 @@ body[data-map-contrast="light"] {
   }
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--panel-muted);
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--panel-text);
+  }
+}
+
 .panel-close {
   background: none;
   border: 0;
@@ -288,6 +310,10 @@ body[data-map-contrast="light"] {
   font-size: 13px;
 }
 
+.eye-icon {
+  display: block;
+}
+
 .point-row {
   display: flex;
   align-items: center;
@@ -301,6 +327,26 @@ body[data-map-contrast="light"] {
 
   &.dimmed {
     opacity: 0.4;
+  }
+
+  /* Taken off the map, but still here to put back */
+  &.off {
+    .point-name,
+    .point-coords,
+    .point-tags,
+    .point-notes,
+    .shape-icon,
+    .shape-swatch {
+      opacity: 0.45;
+    }
+
+    .point-name {
+      text-decoration: line-through;
+    }
+
+    .row-actions {
+      opacity: 1;
+    }
   }
 
   .shape-icon {
