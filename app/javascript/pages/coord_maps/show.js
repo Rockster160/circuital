@@ -291,7 +291,16 @@ form.addEventListener("submit", (evt) => {
     .catch((error) => {
       History.forgetCreate();
       console.error("[ERROR] Failed to save:", error);
-      Toast.error("Could not save that point - the map has been reloaded.");
+      Toast.error(`Could not save that point. ${error.message}`);
+
+      // Put the form back with what was typed, rather than losing it
+      Point.form({
+        ...formJson,
+        tags: String(formJson.tags || "")
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      });
       Point.resync();
     });
 });

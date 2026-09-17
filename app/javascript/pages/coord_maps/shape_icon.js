@@ -4,6 +4,19 @@ const SIZE = 16;
 const CENTER = SIZE / 2;
 
 export default function shapeIcon(point) {
+  // A point with an icon of its own is shown as that, not as a shape it is
+  // not using
+  if (point.icon) {
+    const glyph = document.createElement("span");
+    glyph.className = "point-icon";
+    glyph.textContent = point.icon;
+    glyph.style.color = point.color;
+    if (point.pinned) {
+      glyph.classList.add("pinned");
+    }
+    return glyph;
+  }
+
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${SIZE} ${SIZE}`);
   svg.setAttribute("width", SIZE);

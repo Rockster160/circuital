@@ -4,6 +4,7 @@
 #
 #  id           :bigint           not null, primary key
 #  color        :text
+#  icon         :text
 #  name         :text
 #  notes        :text
 #  pinned       :boolean          default(FALSE), not null
@@ -43,6 +44,7 @@ class CoordPoint < ApplicationRecord
   validates :x, :color, :shape, presence: true
   validate :vertical_coordinate_present
   validate :coords_are_readable
+  validate :icon_is_a_marker
 
   before_validation :apply_defaults
 
@@ -113,6 +115,17 @@ class CoordPoint < ApplicationRecord
     errors.add(axis, "can't be blank")
   end
 
+  # One character is a marker; a sentence is a mistake. Counted in graphemes,
+  # so an emoji built from several code points still counts as one thing.
+  def icon_is_a_marker
+    return if icon.blank?
+
+    drawn = icon.grapheme_clusters.length
+    return if drawn <= 2
+
+    errors.add(:icon, "should be a character or two, not #{drawn}")
+  end
+
   def coords_are_readable
     return if @coords.blank? || Coordinates.parse(@coords, axes: axes)
 
@@ -134,6 +147,10 @@ class CoordPoint < ApplicationRecord
     parsed = Coordinates.parse(@coords, axes: axes)
 
     self.x, self.y, self.z = parsed if parsed
+  end
+
+  def icon=(value)
+    super(value.to_s.strip.presence)
   end
 
   # Tags arrive from the form as a single comma separated string

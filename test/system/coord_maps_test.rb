@@ -456,6 +456,47 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 100, @home.reload.x
   end
 
+  test "a point can be marked with an icon of its own" do
+    visit coord_map_path(@map)
+    find(".map-tool[data-panel='#map-index']").click
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    fill_in "icon", with: "\u{1FAA6}"
+    find("input[type=submit]").click
+
+    wait_until { @home.reload.icon.present? }
+    assert_equal "\u{1FAA6}", @home.reload.icon
+
+    # It stands in for the shape in the list as well as on the map
+    row = find(".point-row", text: "Home")
+    assert row.has_css?(".point-icon", text: "\u{1FAA6}")
+    assert_not row.has_css?("svg.shape-icon"), "no shape it is not using"
+
+    # And it comes back when the point is opened again
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    assert_equal "\u{1FAA6}", find("input#icon").value
+    assert_equal "circle", find("select#shape").value, "the shape is still underneath it"
+    assert_empty console_errors
+  end
+
+  test "an icon that is really a sentence is refused" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script("window.Point.edit(window.Point.find(#{@home.id}))")
+    fill_in "icon", with: "not actually an icon"
+    find("input[type=submit]").click
+
+    assert_selector ".toast-error", text: "a character or two"
+    assert_nil @home.reload.icon
+
+    # The form comes back with what was typed rather than losing it
+    assert_selector ".modal-wrapper.show #point-form"
+    assert_equal "not actually an icon", find("input#icon").value
+    assert_equal "Home", find("input#name").value
+  end
+
   test "the index draws each point's own shape" do
     star = @map.coord_points.create!(x: 1, y: 2, z: 3, name: "Starred", color: "#ffcc00", shape: :star, pinned: true)
 

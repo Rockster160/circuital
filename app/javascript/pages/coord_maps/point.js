@@ -24,6 +24,7 @@ export default class Point {
     name,
     width,
     shape,
+    icon,
     pinned,
     tags,
     notes,
@@ -40,6 +41,7 @@ export default class Point {
     this.name = name || "";
     this.width = width || 12;
     this.shape = shape || "circle";
+    this.icon = icon || "";
     this.pinned = !!pinned;
     this.tags = tags || [];
     this.notes = notes || "";
@@ -216,6 +218,7 @@ export default class Point {
     name,
     color,
     shape,
+    icon,
     pinned,
     tags,
     notes,
@@ -253,6 +256,7 @@ export default class Point {
     field("input#pinned").checked = !!pinned;
     field("input#home").checked = id ? Number(id) === map.homePointId : false;
     field("select#shape").value = shape || "circle";
+    field("input#icon").value = icon || "";
     field("input#connect_from_id").value = connect_from_id || null;
 
     // Only ask for the coordinates this map actually uses
@@ -516,6 +520,7 @@ export default class Point {
       name: this.name,
       color: this.color,
       shape: this.shape,
+      icon: this.icon,
       pinned: this.pinned,
       tags: this.tags.join(","),
       notes: this.notes,
@@ -599,7 +604,7 @@ export default class Point {
     const top = sy - 6;
     const bottom = sy + lines[lines.length - 1].dy + 4;
 
-    return { x: sx + 5, y: top, width: width + 2, height: bottom - top };
+    return { x: sx + this.labelGap, y: top, width: width + 2, height: bottom - top };
   }
 
   clientX() {
@@ -614,8 +619,14 @@ export default class Point {
     return (this.pinned ? 1e6 : 0) + this.depth;
   }
 
+  // How big it is drawn. An icon is a character, which needs more room than a
+  // dot of the same nominal width.
+  get drawnWidth() {
+    return this.icon ? this.width * 1.6 : this.width;
+  }
+
   widthFx() {
-    return this.width * this.map.invZoom;
+    return (this.drawnWidth / 2 + 4) * this.map.invZoom;
   }
   outerBounds() {
     const size = this.widthFx();
@@ -649,17 +660,39 @@ export default class Point {
 
   draw() {
     const ctx = this.map.ctx;
-    ctx.fillStyle = this.color || "#00F";
-    ctx.fill(this.path());
+
+    if (this.icon) {
+      this.drawIcon(ctx);
+    } else {
+      ctx.fillStyle = this.color || "#00F";
+      ctx.fill(this.path());
+    }
 
     // A ring marks a point that has been pinned above the height ordering
     if (this.pinned) {
       ctx.strokeStyle = Settings.colors.label;
       ctx.lineWidth = 1.5;
       ctx.stroke(
-        this.map.dotPath(this.clientX(), this.clientY(), this.width * 1.9),
+        this.map.dotPath(this.clientX(), this.clientY(), this.drawnWidth * 1.6),
       );
     }
+  }
+
+  // Emoji bring their own colours and ignore the fill; anything else - a rune,
+  // a letter, a symbol - takes the point's colour like the shapes do
+  drawIcon(ctx) {
+    ctx.save();
+    ctx.fillStyle = this.color || "#00F";
+    ctx.font = `${Math.round(this.drawnWidth)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", Arial`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(this.icon, this.clientX(), this.clientY());
+    ctx.restore();
+  }
+
+  // Clear of whatever was drawn, which an icon makes wider than a dot
+  get labelGap() {
+    return Math.round(this.drawnWidth / 2) + 2;
   }
 
   // Coordinates sit under the name, quieter than it
@@ -674,7 +707,7 @@ export default class Point {
       this.labelLines().forEach((line) => {
         ctx.font = line.font;
         ctx.globalAlpha = alpha * line.alpha;
-        ctx.fillText(line.text, x + 6, y + line.dy);
+        ctx.fillText(line.text, x + this.labelGap, y + line.dy);
       });
       ctx.globalAlpha = 1;
     });

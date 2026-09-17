@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_09_09_140001) do
+ActiveRecord::Schema[8.0].define(version: 2026_09_13_064105) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -55,6 +55,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_09_140001) do
     t.boolean "pinned", default: false, null: false
     t.text "tags", default: [], array: true
     t.text "notes"
+    t.text "icon"
     t.index ["coord_map_id"], name: "index_coord_points_on_coord_map_id"
     t.index ["tags"], name: "index_coord_points_on_tags", using: :gin
   end

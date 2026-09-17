@@ -4,6 +4,7 @@
 #
 #  id           :bigint           not null, primary key
 #  color        :text
+#  icon         :text
 #  name         :text
 #  notes        :text
 #  pinned       :boolean          default(FALSE), not null

@@ -49,6 +49,7 @@ Everything else is optional: colour defaults to blue and shape to a circle.
 | `notes` | free text, anything worth remembering about the place |
 | `color` | any CSS colour. Written back as `#rrggbb` once it has been opened in the editor |
 | `shape` | `circle`, `triangle`, `square` or `star` |
+| `icon` | a character to draw instead of the shape — an emoji, or anything that renders |
 | `tags` | a list, or one comma separated string |
 | `pinned` | draw it above everything regardless of height |
 | `home` | make this the point the list counts outward from |

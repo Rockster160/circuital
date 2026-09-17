@@ -87,6 +87,7 @@ class CoordPointsController < ApplicationController
       :home,
       :color,
       :shape,
+      :icon,
       :connect_to_id,
       :connect_from_id,
       :disconnect_to_id,

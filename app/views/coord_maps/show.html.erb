@@ -213,6 +213,11 @@
         <%= select_tag :shape, options_for_select(CoordPoint.shapes.keys.map { |shape| [shape.to_s.humanize, shape] }), class: "form-control" %>
       </div>
 
+      <div class="field field-icon">
+        <%= label_tag :icon %>
+        <%= text_field_tag :icon, nil, class: "form-control", placeholder: "🪦" %>
+      </div>
+
       <div class="field">
         <%= label_tag :color %>
         <div class="color-field">
@@ -224,6 +229,11 @@
         </div>
       </div>
     </div>
+
+    <p class="field-hint icon-hint">
+      An icon is drawn instead of the shape. Any character will do — paste an
+      emoji, or something like &#9874; or &#9876;. Leave it empty for the shape.
+    </p>
 
     <div class="field">
       <%= label_tag :tags %>
