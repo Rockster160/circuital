@@ -58,6 +58,22 @@ class HereApiTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "whatever else a push says about you comes back with it" do
+    put coord_map_here_path(@world.friendly_url), params: {
+      coords: "410 74 -2558", yaw: -90, level: 29.7, experience: 1451,
+    }, as: :json
+
+    assert_response :success
+    assert_equal({ "level" => 29.7, "experience" => 1451 }, body["here"]["details"])
+  end
+
+  test "the position itself is never left lying in the metadata" do
+    put coord_map_here_path(@caves), params: { coords: "1 2 3", yaw: 45, at: 1788904113855 }, as: :json
+
+    assert_response :success
+    assert_empty body["here"]["details"]
+  end
+
   test "a map that is not in this world is refused with a reason" do
     elsewhere = CoordMap.create!(name: "Far Off")
 

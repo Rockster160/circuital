@@ -8,9 +8,13 @@ Rails.application.routes.draw do
 
   resources :blogs
 
+  resources :worlds, only: [:new, :create]
+
   resources :coord_maps, path: :map do
     get :state, on: :member
     resource :here, only: [:create, :update, :destroy]
+    resource :entities, only: [:create, :update, :destroy]
+    resource :streaming, only: [:show, :update], controller: :streaming
     resources :coord_points
     resources :coord_shapes
   end

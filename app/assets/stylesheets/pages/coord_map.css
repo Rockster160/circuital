@@ -40,10 +40,120 @@ body[data-map-contrast="light"] {
   z-index: 20;
 }
 
+/* The world's maps side by side: the one being looked at, and which of the
+   others are laid over it */
+.map-switch {
+  display: flex;
+  margin-right: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+
+  &.hidden {
+    display: none;
+  }
+}
+
+.switch-map {
+  display: flex;
+  align-items: center;
+
+  & + & {
+    border-left: 1px solid var(--panel-border);
+  }
+
+  .switch-name {
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 4px 6px 11px;
+    border: 0;
+    background: none;
+    color: var(--panel-text);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--panel-hover);
+    }
+  }
+
+  &.current .switch-name {
+    cursor: default;
+    padding-right: 11px;
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--btn-color);
+
+    &:hover {
+      background: none;
+    }
+  }
+}
+
+.switch-show {
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 9px 6px 3px;
+  border: 0;
+  background: none;
+  color: var(--panel-muted);
+  cursor: pointer;
+
+  &[aria-pressed="true"] {
+    color: var(--btn-color);
+  }
+
+  &:hover {
+    background: var(--panel-hover);
+  }
+}
+
 .map-history {
   display: flex;
   gap: 4px;
   margin-left: 6px;
+}
+
+/* Where you are and whatever else is being said about you, alongside the
+   tools rather than out on the map, since it is about you and not about any
+   one place on it */
+.map-readout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-left: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  backdrop-filter: blur(6px);
+}
+
+.readout-coords {
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--panel-text);
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.readout-elsewhere {
+  font-size: 12px;
+  color: var(--panel-muted);
+}
+
+.readout-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .map-tool {
@@ -59,6 +169,10 @@ body[data-map-contrast="light"] {
 
   &:hover:not(:disabled) {
     background: var(--panel-hover);
+  }
+
+  &.off {
+    opacity: 0.55;
   }
 
   &.active {
@@ -200,14 +314,61 @@ body[data-map-contrast="light"] {
   }
 }
 
-/* Point index */
-.overlay-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 4px 0;
+/* How far from you the entity list reaches */
+.entity-kinds {
+  width: 100%;
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  th,
+  td {
+    padding: 3px 4px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+
+  thead th {
+    color: var(--panel-muted);
+    font-weight: normal;
+    font-size: 12px;
+    text-align: center;
+    cursor: help;
+  }
+
+  tbody th {
+    font-weight: normal;
+    text-align: left;
+  }
+
+  td {
+    width: 56px;
+    text-align: center;
+  }
+
+  input {
+    margin: 0;
+    cursor: pointer;
+  }
 }
 
+.entity-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 10px;
+  font-size: 13px;
+
+  input {
+    width: 80px;
+    margin: 0;
+  }
+}
+
+.entity-tags {
+  opacity: 0.7;
+}
+
+/* Point index */
 .here-row {
   display: flex;
   align-items: center;
@@ -449,6 +610,55 @@ body[data-map-contrast="light"] {
   flex: none;
 }
 
+/* Whatever else a sender said about an entity. Nobody here knows what any of
+   it means, so each one is just a name and a value. */
+.entity-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+  margin-top: 3px;
+}
+
+.entity-detail {
+  display: inline-flex;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--panel-hover);
+  font-size: 11px;
+  color: var(--panel-muted);
+
+  b {
+    font-weight: 600;
+    color: var(--panel-text);
+  }
+}
+
+/* The same diamond the canvas draws, so a row and a marker read as one thing */
+.entity-swatch {
+  width: 11px;
+  height: 11px;
+  margin: 1px;
+  rotate: 45deg;
+  border: 1px solid var(--panel-border);
+  flex: none;
+
+  &.item {
+    width: 9px;
+    height: 9px;
+    margin: 2px;
+    rotate: none;
+  }
+
+  &.other {
+    width: 9px;
+    height: 9px;
+    margin: 2px;
+    rotate: none;
+    border-radius: 50%;
+  }
+}
+
 /* Legend */
 .scale-readout {
   margin: 10px 0 14px;
@@ -560,6 +770,10 @@ body[data-map-contrast="light"] {
 .point-converted {
   color: #d8d8d8;
   margin-bottom: 6px;
+}
+
+.point-converted:empty {
+  display: none;
 }
 
 .connection {

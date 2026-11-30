@@ -21,6 +21,13 @@ class HereChannelTest < ActionCable::Channel::TestCase
     assert_equal 1.0, transmissions.last["here"]["x"]
   end
 
+  test "subscribing also says which kinds of entity are wanted" do
+    @world.stream!(item: true)
+    subscribe_to_world
+
+    assert_equal({ "mob" => true, "item" => true, "other" => false }, transmissions.last["streaming"])
+  end
+
   test "a pushed position is stored and broadcast back so the sender knows" do
     subscribe_to_world
 
@@ -79,7 +86,7 @@ class HereChannelTest < ActionCable::Channel::TestCase
     assert_match(/needs a position/, transmissions.last["error"])
   end
 
-  test "the complaint goes to the sender only - the broadcast is just position" do
+  test "the complaint goes to the sender only - the broadcast is just position and what to stream" do
     subscribe_to_world
     perform :push, "x" => 1, "z" => 1
 
@@ -87,7 +94,8 @@ class HereChannelTest < ActionCable::Channel::TestCase
       perform :push, "yaw" => 90
     end
 
-    assert_equal({ "here" => @world.reload.here.as_json }, broadcasts("here_#{@world.friendly_url}").last.then { |m| JSON.parse(m) })
+    expected = { "here" => @world.reload.here.as_json, "streaming" => @world.streaming.as_json }
+    assert_equal(expected, broadcasts("here_#{@world.friendly_url}").last.then { |m| JSON.parse(m) })
   end
 
   test "a stale push is not an error, it is just superseded" do
@@ -134,6 +142,35 @@ class HereChannelTest < ActionCable::Channel::TestCase
     assert here[:at].is_a?(Integer), "unix milliseconds"
     assert_equal @caves.name, here[:map], "the map's own simple name"
     assert_equal(-180, here[:yaw])
-    assert_equal %i[x y z yaw map at], here.keys, "no outcome, no derived direction"
+    assert_equal %i[x y z yaw map at details], here.keys, "no outcome, no derived direction"
+  end
+
+  # What is worth saying about a player is the sender's business
+  test "anything else a push says about you is carried with it" do
+    subscribe_to_world
+
+    perform :push, "coords" => "1 2 3", "level" => 29.7, "experience" => 1451
+
+    assert_equal({ "level" => 29.7, "experience" => 1451 }, @world.reload.here[:details])
+  end
+
+  test "the next push is the whole story - what it leaves out is gone" do
+    subscribe_to_world
+    perform :push, "x" => 1, "z" => 2, "level" => 29.7
+
+    perform :push, "x" => 3, "z" => 4
+
+    assert_empty @world.reload.here[:details]
+  end
+
+  test "clearing where you are takes the rest of it with you" do
+    subscribe_to_world
+    perform :push, "x" => 1, "z" => 2, "level" => 29.7
+
+    # Reloaded first: the push was taken by a record of its own, and this one
+    # has not heard about it
+    @world.reload.update!(here: {})
+
+    assert_empty @world.reload.here_details
   end
 end

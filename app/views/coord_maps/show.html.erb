@@ -1,21 +1,34 @@
+<%# The canvas is set up once, by scripts that only run on a full load. Turbo
+    swapping this page in would leave a canvas nothing ever draws on. %>
+<% content_for :head do %>
+  <meta name="turbo-visit-control" content="reload">
+<% end %>
+
 <div class="full-page">
   <canvas id="coord-map"
           data-map="<%= @map.friendly_url %>"
           data-map-id="<%= @map.id %>"
           data-map-name="<%= @map.name %>"
           data-world="<%= @map.world.friendly_url %>"
+          data-world-id="<%= @map.world_id %>"
+          data-streaming="<%= @map.world.streaming.to_json %>"
           data-default-map="<%= @map == @map.world.default_map %>"
           data-axes="<%= @map.axes %>"
           data-elevation="<%= @map.elevation? %>"
           data-scale="<%= @map.scale %>"
+          data-settings="<%= @map.settings.to_json %>"
           data-points-url="<%= coord_map_coord_points_path(@map) %>"
+          data-world-points-url="<%= coord_map_coord_points_path(@map.world) %>"
           data-shapes-url="<%= coord_map_coord_shapes_path(@map) %>"
           data-state-url="<%= state_coord_map_path(@map) %>"
-          data-here-url="<%= coord_map_here_path(@map) %>"></canvas>
+          data-here-url="<%= coord_map_here_path(@map) %>"
+          data-entities-url="<%= coord_map_entities_path(@map) %>"></canvas>
 
   <div class="map-toolbar">
+    <span class="map-switch hidden" id="map-switch"></span>
     <button type="button" class="map-tool" data-panel="#map-index" title="Points and shapes (i)">Points</button>
     <button type="button" class="map-tool" id="new-shape" title="Draw an area, circle or line">Shape</button>
+    <button type="button" class="map-tool" data-panel="#map-entities" title="Whatever is being streamed (e)">Entities</button>
     <button type="button" class="map-tool" data-panel="#map-settings" title="Settings (s)">Settings</button>
     <button type="button" class="map-tool" data-panel="#map-legend" title="Controls (?)">?</button>
     <button type="button" class="map-tool" id="measure-tool" title="Measure distance (m)">Measure</button>
@@ -23,6 +36,12 @@
       <button type="button" class="map-tool" id="undo-btn" title="Undo (ctrl+z)">&#8630;</button>
       <button type="button" class="map-tool" id="redo-btn" title="Redo (ctrl+shift+z)">&#8631;</button>
     </span>
+
+    <div class="map-readout hidden" id="here-readout">
+      <button type="button" class="readout-coords" id="readout-coords" title="Centre on where you are"></button>
+      <span class="readout-elsewhere" id="readout-elsewhere"></span>
+      <span class="readout-details" id="readout-details"></span>
+    </div>
   </div>
 
   <aside class="map-panel" id="map-index">
@@ -55,6 +74,41 @@
     </div>
   </aside>
 
+  <aside class="map-panel" id="map-entities">
+    <header>
+      <h3>Entities</h3>
+      <button type="button" class="panel-close" data-close-panel>&times;</button>
+    </header>
+
+    <table class="entity-kinds">
+      <thead>
+        <tr>
+          <th></th>
+          <th title="Asks the game to send these. Shared by everyone looking at this world.">Stream</th>
+          <th title="Draws them on this map. Streamed ones stay in the list either way.">Show</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% { mob: "Mobs and players", item: "Dropped items", other: "Everything else" }.each do |kind, label| %>
+          <tr>
+            <th scope="row"><%= label %></th>
+            <td><input type="checkbox" id="stream-<%= kind %>" data-stream="<%= kind %>" aria-label="Stream <%= label.downcase %>"></td>
+            <td><input type="checkbox" id="show-<%= kind %>" data-show="<%= kind %>" aria-label="Show <%= label.downcase %> on the map"></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    <div class="entity-range">
+      <label for="entity-range">Only within</label>
+      <input type="number" id="entity-range" class="form-control" min="1" step="1" placeholder="any">
+      <span>blocks of you</span>
+    </div>
+
+    <input type="search" id="entity-search" class="form-control" placeholder="Name, type or job &mdash; hostile&lt;10, slime">
+    <p class="field-hint" id="entity-note"></p>
+    <div class="point-list" id="entity-list"></div>
+  </aside>
+
   <aside class="map-panel" id="map-settings">
     <header>
       <h3>Settings</h3>
@@ -64,12 +118,6 @@
     <div class="field" id="plane-field">
       <label for="setting-plane">Viewing plane</label>
       <select id="setting-plane" class="form-control"></select>
-    </div>
-
-    <div class="field" id="overlay-field">
-      <label>Lay other maps of this world over this one</label>
-      <div class="overlay-list" id="overlay-list"></div>
-      <p class="field-hint" id="overlay-note"></p>
     </div>
 
     <div class="field">
@@ -83,6 +131,7 @@
       <p class="field-hint" id="here-note"></p>
     </div>
 
+    <label class="check"><input type="checkbox" id="setting-follow-dimension"> Switch to the map of the dimension you go to</label>
     <label class="check"><input type="checkbox" id="setting-follow-here-pan"> Keep the map centred on you</label>
     <label class="check"><input type="checkbox" id="setting-follow-here"> Turn the map to face the way you are looking</label>
 
@@ -131,7 +180,7 @@
     <label class="check"><input type="checkbox" id="setting-remember-view"> Remember pan &amp; zoom</label>
 
     <div class="actions">
-      <%= link_to "Edit map", edit_coord_map_path(@map), class: "btn inline-btn" %>
+      <%= link_to "Edit map", edit_coord_map_path(@map), class: "btn inline-btn", id: "edit-map" %>
       <button type="button" class="btn inline-btn" id="reset-settings">Reset</button>
     </div>
   </aside>
@@ -159,9 +208,9 @@
       <dt>Alt + click line</dt><dd>Delete that connection</dd>
       <dt>Enter</dt><dd>Fit everything on screen</dd>
       <dt>Space</dt><dd>Centre on where you are, and follow</dd>
-      <dt>Click marker</dt><dd>Follow where you are again</dd>
       <dt>m</dt><dd>Measure distance between two spots</dd>
       <dt>c</dt><dd>Copy the hovered point's coordinates</dd>
+      <dt>e</dt><dd>Whatever is being streamed</dd>
       <dt>i / s / ?</dt><dd>Points, settings, this panel</dd>
       <dt>ctrl + z</dt><dd>Undo</dd>
       <dt>ctrl + shift + z</dt><dd>Redo</dd>
@@ -173,7 +222,8 @@
       above it. Pinned points always sit on top, and shapes always sit at the
       bottom. Arrows around the edge point at places that are off screen.
       Settings can look at the same world from the side, or lay another map
-      over this one.
+      over this one. Entities are streamed rather than drawn, so they come off
+      the map on their own once nothing has sent a list for half a minute.
     </div>
   </aside>
 </div>
@@ -251,6 +301,7 @@
     <label class="check"><%= check_box_tag :home %> Set as Home</label>
 
     <div class="point-meta">
+      <div class="point-converted" id="point-created"></div>
       <div class="point-converted" id="point-converted"></div>
 
       <h4>Connections</h4>

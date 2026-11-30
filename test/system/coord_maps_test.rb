@@ -37,11 +37,26 @@ class CoordMapsTest < ApplicationSystemTestCase
     JS
   end
 
+  # A whole list, as something streaming them would send it, waiting until the
+  # server has said it back
+  def push_entities(entities, at: "Date.now()")
+    taken = page.evaluate_script("window.Entities.received")
+
+    # Sent until the socket is actually open, then waited on: every list goes
+    # back out to everyone watching, which is how the sender knows it landed
+    wait_until { page.evaluate_script("!!window.Entities.push(#{entities.to_json}, { at: #{at} })") }
+    wait_until { page.evaluate_script("window.Entities.received") > taken }
+  end
+
   def listed_names
     all("#point-list .point-row .point-name").map { |row| row.text.delete("⌂").strip }
   end
 
-  def wait_until(timeout: 5)
+  # Generous, because it is not measuring anything: the whole suite runs a
+  # browser per core at once, and a page waiting its turn behind thirteen
+  # others can take a while to hear back over the socket. Nothing waits the
+  # full time unless it is about to fail anyway.
+  def wait_until(timeout: 20)
     deadline = Time.now + timeout
     sleep 0.05 until yield || Time.now > deadline
     yield
@@ -279,6 +294,10 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_selector "#point-list .point-row", count: 1
     assert_text "Deep Mine"
 
+    # A space and an underscore are the same thing to look for
+    fill_in "point-search", with: "deep_mine"
+    assert_selector "#point-list .point-row", count: 1
+
     fill_in "point-search", with: ""
     assert_selector "#point-list .point-row", count: 2
 
@@ -293,6 +312,18 @@ class CoordMapsTest < ApplicationSystemTestCase
     find(".point-row", text: "Deep Mine").find(".point-label").click
     assert_in_delta 400, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
     assert_in_delta(-600, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5)
+  end
+
+  test "a grave says how long ago it was dug" do
+    @map.coord_points.create!(x: 0, y: 64, z: 0, name: "Grave", icon: "🪦", created_at: 3.hours.ago)
+    @map.coord_points.create!(x: 20, y: 64, z: 0, name: "Graveyard", created_at: 3.hours.ago)
+    visit coord_map_path(@map)
+    wait_for_points(4)
+
+    titles = page.evaluate_script("window.Point.points.map((point) => point.title)")
+    assert_includes titles, "Grave · 3h ago"
+    assert_includes titles, "Graveyard", "only a grave carries its age"
+    assert_includes titles, "Home"
   end
 
   test "zooming holds the spot under the cursor" do
@@ -340,6 +371,28 @@ class CoordMapsTest < ApplicationSystemTestCase
     visit coord_map_path(@map)
     assert_selector "body[data-map-contrast='light']"
     assert_equal "light", page.evaluate_script("document.querySelector('#setting-theme').value")
+  end
+
+  test "going to another of the world's maps keeps the settings and the zoom" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    select "Light", from: "setting-theme"
+    uncheck "setting-compass"
+    page.execute_script("window.map.setZoom(3.5)")
+    find(".panel-close").click
+
+    find("#map-switch .switch-map", text: @nether.name).find(".switch-name").click
+    wait_until { page.evaluate_script("window.map.name") == @nether.name }
+
+    assert_selector "body[data-map-contrast='light']"
+    assert_in_delta 3.5, page.evaluate_script("window.map.zoom"), 0.001
+    find(".map-tool[data-panel='#map-settings']").click
+    assert_not find("#setting-compass").checked?
+
+    # What is laid over a map is still that map's own
+    assert_not_includes page.evaluate_script("window.Overlay.entries.map((entry) => entry.slug)"),
+                        @nether.friendly_url
   end
 
   test "the legend reports the scale of the view" do
@@ -707,6 +760,55 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_empty console_errors
   end
 
+  # What is worth saying about a player is the sender's business, so it is
+  # shown as it came - up beside the tools, since it is about you rather than
+  # about any one place on the map
+  test "where you are, and whatever else is said about you, reads off the top bar" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    assert_no_selector "#here-readout", visible: true
+
+    page.execute_script(
+      %{window.Here.push({ coords: "410 74 -2558", yaw: -90, level: 29.7, experience: 1451 })},
+    )
+    wait_until { page.evaluate_script("window.Here.known") }
+
+    within("#here-readout") do
+      assert_selector "#readout-coords", text: "410 74 -2558"
+      assert_selector ".entity-detail", text: /level\s+29.7/
+      assert_selector ".entity-detail", text: /experience\s+1451/
+      assert_no_selector "#readout-elsewhere", text: /\S/
+    end
+
+    # Clicking the coordinates centres on you, the way the points list does
+    find("#readout-coords").click
+    assert_in_delta 410, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+
+    # A push that says nothing about you clears what the last one said
+    page.execute_script(%{window.Here.push({ coords: "1 2 3" })})
+    wait_until { page.evaluate_script("window.Here.state.x") == 1 }
+    within("#here-readout") { assert_no_selector ".entity-detail" }
+
+    page.execute_script("window.Here.adopt(null)")
+    assert_no_selector "#here-readout", visible: true
+    assert_empty console_errors
+  end
+
+  test "the top bar says when the position it is showing is on another map" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script(%{window.Here.push({ coords: "100 64 -200", map: "#{@nether.name}" })})
+    wait_until { page.evaluate_script("window.Here.known") }
+
+    within("#here-readout") do
+      assert_selector "#readout-coords", text: "100 64 -200"
+      assert_selector "#readout-elsewhere", text: "on #{@nether.name}"
+    end
+    assert_empty console_errors
+  end
+
   test "a position on an overlaid map shows through onto this one" do
     visit coord_map_path(@map)
     wait_for_points
@@ -789,7 +891,13 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 410.0, @map.world.reload.here_x
 
     # A burst is handled concurrently, so the pushes are stamped on the way out
-    # and the newest wins however they land
+    # and the newest wins however they land.
+    #
+    # What is checked here is what a browser ends up showing. Where the server
+    # ends up is settled by a row lock, and a system test cannot see that
+    # working: it pins one database connection and lends it to the server, so
+    # the lock has nothing to block against and two messages interleave on the
+    # one connection. WorldConcurrencyTest does that part, on real ones.
     page.execute_script(<<~'JS')
       const start = Date.now();
       [1, 2, 3, 4, 5].forEach((n) =>
@@ -798,7 +906,6 @@ class CoordMapsTest < ApplicationSystemTestCase
     JS
     wait_until { page.evaluate_script("window.Here.state.x") == 500 }
     sleep 0.4
-    assert_equal 500.0, @map.world.reload.here_x, "the newest one wins, whatever order they landed in"
     assert_equal 500, page.evaluate_script("window.Here.state.x")
     assert_empty console_errors
   end
@@ -842,18 +949,31 @@ class CoordMapsTest < ApplicationSystemTestCase
         .perform
 
     assert_selector ".toast", text: "No longer following where you are"
-    assert_not page.evaluate_script("JSON.parse(localStorage.getItem('coord-map:#{@map.id}')).followHerePan")
+    assert_not page.evaluate_script("JSON.parse(localStorage.getItem('coord-map-world:#{@map.world_id}')).followHerePan")
 
-    # Clicking the marker picks it back up
-    page.execute_script(<<~'JS')
-      const [x, y] = window.map.screen(window.Here.state.x, window.Here.state.z);
-      window.map.canvas.dispatchEvent(new MouseEvent("mousedown", {
-        bubbles: true, button: 0, clientX: x, clientY: y,
-      }));
-    JS
-    assert_selector ".toast", text: "Following where you are again"
-    assert_in_delta 4000, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+    # Space picks it back up
+    find("body").send_keys(:space)
+    wait_until { (page.evaluate_script("window.map.absX(window.map.width / 2)") - 4000).abs < 5 }
+    assert page.evaluate_script("JSON.parse(localStorage.getItem('coord-map-world:#{@map.world_id}')).followHerePan")
     assert_empty console_errors
+  end
+
+  test "a pin you are standing on opens when clicked, rather than the marker taking the click" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    page.execute_script('window.Here.push({ x: 100, y: 70, z: -200 })')
+    wait_until { page.evaluate_script("!!window.Here.state") }
+    page.execute_script(<<~'JS')
+      const [x, y] = window.map.screen(100, -200);
+      const rect = window.map.canvas.getBoundingClientRect();
+      ["mousedown", "mouseup"].forEach((type) => window.map.canvas.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, button: 0, clientX: rect.left + x, clientY: rect.top + y,
+      })));
+    JS
+
+    assert_equal "Home", find("input#name").value
+    assert_no_selector ".toast", text: "Following where you are again"
   end
 
   test "space centres on where you are" do
@@ -1186,13 +1306,12 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "other maps of the world can be laid over this one, and follow along" do
     visit coord_map_path(@map)
     wait_for_points
-    find(".map-tool[data-panel='#map-settings']").click
 
-    # Only this world's other maps, and only them
-    assert_selector "#overlay-list .check", count: 1
-    assert_text "Test Deep — ×8"
+    # This world's maps, side by side, with a toggle on every one but this
+    assert_selector "#map-switch .switch-map", count: 2
+    assert_selector "#map-switch .switch-show", count: 1
 
-    check "Test Deep — ×8"
+    find("#map-switch .switch-show[title*='Test Deep'][title*='×8']").click
     # The entry appears at once; its scale and points arrive with the first
     # message on that map's own channel
     wait_until { page.evaluate_script("window.Overlay.entries[0]?.points.length") == 1 }
@@ -1200,7 +1319,7 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 800, page.evaluate_script("window.Overlay.entries[0].points[0].x")
     assert_equal(-1600, page.evaluate_script("window.Overlay.entries[0].points[0].z"))
     assert_equal 64, page.evaluate_script("window.Overlay.entries[0].points[0].y"), "height does not scale"
-    assert_text "1 map laid over this one"
+    assert_selector "#map-switch .switch-show[aria-pressed='true']"
 
     # It is only shown, never mixed in with this map's own points
     assert_equal 2, page.evaluate_script("window.Point.points.length")
@@ -1228,9 +1347,38 @@ class CoordMapsTest < ApplicationSystemTestCase
     wait_until { page.evaluate_script("window.Overlay.entries[0]?.points.length") == 2 }
     assert_equal 8, page.evaluate_script("window.Overlay.entries[0].factor")
 
-    find(".map-tool[data-panel='#map-settings']").click
-    uncheck "Test Deep — ×8"
+    find("#map-switch .switch-show[title*='Test Deep']").click
     assert_equal 0, page.evaluate_script("window.Overlay.entries.length")
+    assert_empty console_errors
+  end
+
+  test "going through a portal lays the map you left underneath, unless you said otherwise there" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    # The Nether has been looked at before, so it has a view saved, but nobody
+    # switched anything over it
+    page.execute_script(<<~JS)
+      localStorage.setItem("coord-map:#{@map.id}", JSON.stringify({ overlays: ["#{@nether.friendly_url}"] }));
+      localStorage.setItem("coord-map:#{@nether.id}", JSON.stringify({ overlays: [], view: [0, 0, 1] }));
+    JS
+    visit coord_map_path(@map)
+    wait_until { page.evaluate_script("window.Overlay.entries.length") == 1 }
+    page.execute_script(%{window.Here.push({ x: 0, y: 64, z: 0, map: "#{@map.name}" })})
+    wait_until { page.evaluate_script("!!window.Here.state") }
+
+    page.execute_script(%{window.Here.push({ x: 0, y: 64, z: 0, map: "#{@nether.name}" })})
+    wait_until { page.evaluate_script("window.map.name") == @nether.name }
+    wait_until { page.evaluate_script("window.Overlay.entries.map((entry) => entry.slug)") == [@map.friendly_url] }
+
+    # Taken away by hand there, it stays away on every trip after
+    find("#map-switch .switch-show[title*='#{@map.name}']").click
+    page.execute_script(%{window.Here.push({ x: 0, y: 64, z: 0, map: "#{@map.name}" })})
+    wait_until { page.evaluate_script("window.map.name") == @map.name }
+    page.execute_script(%{window.Here.push({ x: 0, y: 64, z: 0, map: "#{@nether.name}" })})
+    wait_until { page.evaluate_script("window.map.name") == @nether.name }
+
+    assert_equal [], page.evaluate_script("window.Overlay.entries.map((entry) => entry.slug)")
     assert_empty console_errors
   end
 
@@ -1240,14 +1388,13 @@ class CoordMapsTest < ApplicationSystemTestCase
 
     visit coord_map_path(@map)
     wait_for_points
-    find(".map-tool[data-panel='#map-settings']").click
 
-    check "Test Deep — ×8"
-    check "Test Third — ×2"
+    find("#map-switch .switch-show[title*='Test Deep'][title*='×8']").click
+    find("#map-switch .switch-show[title*='Test Third'][title*='×2']").click
     wait_until { page.evaluate_script("window.Overlay.entries.every((e) => e.points.length > 0)") &&
                  page.evaluate_script("window.Overlay.entries.length") == 2 }
 
-    assert_text "2 maps laid over this one"
+    assert_selector "#map-switch .switch-show[aria-pressed='true']", count: 2
     assert_equal [2, 8], page.evaluate_script("window.Overlay.entries.map((e) => e.factor)").sort
     assert_equal 100, page.evaluate_script(
       "window.Overlay.entries.find((e) => e.factor === 2).points[0].x",
@@ -1255,7 +1402,343 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_empty console_errors
   end
 
+  test "streamed entities show up, and are listed with what they are" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    push_entities([
+      { uuid: "aaa", name: "Steve", type: "player", x: 120, y: 70, z: -220, yaw: -90,
+        color: "#ff8800", health: 18.5, level: 30 },
+      { uuid: "bbb", type: "villager", job: "Librarian", x: 140, y: 70, z: -240, baby: false },
+    ])
+
+    assert_equal 2, page.evaluate_script("window.Entities.shown.length")
+    assert page.evaluate_script("window.Entities.fresh")
+
+    find(".map-tool[data-panel='#map-entities']").click
+    within("#map-entities") do
+      assert_text "2 being streamed, just now"
+      assert_selector ".point-name", text: "Steve"
+      assert_selector ".point-coords", text: "120 70 -220"
+      # Nothing named it, so it is called what it is - and not called that
+      # twice, since the name has already said it
+      assert_selector ".point-name", text: "villager"
+      assert_selector ".point-notes", text: "Librarian"
+      assert_no_selector ".point-notes", text: "villager"
+
+      # Nobody here knows what any of these mean, so they are shown as they came
+      within(first(".point-row")) do
+        assert_selector ".entity-detail", text: /health\s+18.5/
+        assert_selector ".entity-detail", text: /level\s+30/
+      end
+      assert_selector ".entity-detail", text: /baby\s+no/, count: 1
+    end
+
+    # On the map it is the name and the health, and nothing else - a long
+    # label costs its neighbours theirs
+    assert_equal "18.5", page.evaluate_script("window.Entities.health(window.Entities.list[0])")
+    assert_nil page.evaluate_script("window.Entities.health(window.Entities.list[1])")
+
+    # Clicking one centres the map on it, the way clicking a point does
+    within("#map-entities") { first(".point-label").click }
+    assert_in_delta 120, page.evaluate_script("window.map.absX(window.map.width / 2)"), 5
+    assert_in_delta(-220, page.evaluate_script("window.map.absV(window.map.height / 2)"), 5)
+    assert_empty console_errors
+  end
+
+  # The whole list every time, so there is no such thing as removing one
+  test "anything left out of the next list has gone" do
+    visit coord_map_path(@map)
+    wait_for_points
+    push_entities([{ uuid: "aaa", name: "Steve", x: 1, z: 2 }, { uuid: "bbb", name: "Alex", x: 3, z: 4 }])
+
+    push_entities([{ uuid: "bbb", name: "Alex", x: 30, z: 40 }])
+
+    assert_equal ["Alex"], page.evaluate_script("window.Entities.list.map((e) => e.name)")
+    find(".map-tool[data-panel='#map-entities']").click
+    within("#map-entities") do
+      assert_no_selector ".point-name", text: "Steve"
+      assert_selector ".point-name", text: "Alex"
+    end
+
+    # And an empty list says everything has gone, without going stale
+    push_entities([])
+    assert page.evaluate_script("window.Entities.fresh"), "something is still reporting, it just sees nothing"
+    within("#map-entities") { assert_text "0 being streamed" }
+    assert_empty console_errors
+  end
+
+  # A list nobody is keeping up to date is a picture of where things were
+  test "a list nothing has refreshed for half a minute comes off the map" do
+    visit coord_map_path(@map)
+    wait_for_points
+    push_entities([{ uuid: "aaa", name: "Steve", x: 120, z: -220 }])
+
+    # Half a minute is a long time to sit in a test, so the same countdown is
+    # set to run out in a moment instead
+    page.execute_script("window.Entities.staleAfter = 300")
+    wait_until { !page.evaluate_script("window.Entities.fresh") }
+    assert_equal 0, page.evaluate_script("window.Entities.shown.length"), "nothing is drawn"
+    assert page.evaluate_script("window.Entities.known"), "we did hear about them once"
+
+    find(".map-tool[data-panel='#map-entities']").click
+    within("#map-entities") do
+      assert_text "out of date, so they are off the map"
+      assert_no_selector ".point-name", text: "Steve"
+    end
+
+    # A fresh list puts them straight back
+    push_entities([{ uuid: "aaa", name: "Steve", x: 120, z: -220 }])
+    within("#map-entities") { assert_selector ".point-name", text: "Steve" }
+    assert_empty console_errors
+  end
+
+  test "an entity on an overlaid map shows through onto this one" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    push_entities([{ uuid: "aaa", name: "Pigman", x: 100, y: 64, z: -200, map: @nether.name }])
+
+    assert page.evaluate_script("window.Entities.known")
+    assert_equal 0, page.evaluate_script("window.Entities.shown.length"), "nowhere to draw it yet"
+
+    find(".map-tool[data-panel='#map-settings']").click
+    check "Test Deep — ×8"
+    wait_until { page.evaluate_script("window.Entities.shown.length") == 1 }
+
+    # Scaled the same way that map's own points are
+    assert_equal 800, page.evaluate_script("window.Entities.place(window.Entities.list[0])[0]")
+    assert_equal(-1600, page.evaluate_script("window.Entities.place(window.Entities.list[0])[1]"))
+
+    find(".map-tool[data-panel='#map-entities']").click
+    within("#map-entities") do
+      assert_selector ".point-coords", text: "100 64 -200"
+      assert_selector ".point-notes", text: "on Test Deep"
+    end
+    assert_empty console_errors
+  end
+
+  # Nothing is kept on the server, so which of two lists is the newer one is
+  # settled by whoever is looking at them
+  test "a list from before the one already showing is ignored" do
+    visit coord_map_path(@map)
+    wait_for_points
+    push_entities([{ uuid: "aaa", name: "Now", x: 1, z: 2 }])
+    stamp = page.evaluate_script("window.Entities.at")
+
+    assert_not page.evaluate_script(
+      "window.Entities.adopt({ entities: [{ uuid: 'bbb', name: 'Before' }], " \
+      "at: #{stamp} - 5000, stale_after: 30000 })",
+    )
+
+    assert_equal ["Now"], page.evaluate_script("window.Entities.list.map((e) => e.name)")
+
+    # But a sender whose clock has been put back is still the only news there
+    # is, so it is not refused forever - only for as long as one message
+    # overtaking another is the likely explanation
+    page.execute_script("window.Entities.reorderWindow = 1")
+    assert page.evaluate_script(
+      "window.Entities.adopt({ entities: [{ uuid: 'bbb', name: 'Behind' }], " \
+      "at: #{stamp} - 5000, stale_after: 30000 })",
+    )
+    assert_equal ["Behind"], page.evaluate_script("window.Entities.list.map((e) => e.name)")
+    assert_empty console_errors
+  end
+
+  test "streaming nothing stops listening, and tells the world" do
+    visit coord_map_path(@map)
+    wait_for_points
+    push_entities([{ uuid: "aaa", name: "Steve", x: 1, z: 2 }])
+
+    find(".map-tool[data-panel='#map-entities']").click
+    find("#stream-mob").uncheck
+
+    # Nothing listened for and nothing kept, but the panel stays to switch it
+    # back on from
+    assert_selector ".map-tool.off[data-panel='#map-entities']"
+    assert_equal 0, page.evaluate_script("window.Entities.list.length")
+    assert_not page.evaluate_script("window.Entities.known")
+    wait_until { !@map.world.reload.streaming[:mob] }
+
+    find("#stream-mob").check
+    assert_no_selector ".map-tool.off[data-panel='#map-entities']"
+    wait_until { @map.world.reload.streaming[:mob] }
+
+    push_entities([{ uuid: "aaa", name: "Steve", x: 1, z: 2 }])
+    within("#map-entities") { assert_selector ".point-name", text: "Steve" }
+    assert_empty console_errors
+  end
+
+  test "entities can be taken off the map while still being listed" do
+    visit coord_map_path(@map)
+    wait_for_points
+    push_entities([{ uuid: "aaa", name: "Steve", x: 1, z: 2 }])
+
+    find(".map-tool[data-panel='#map-entities']").click
+    find("#show-mob").uncheck
+
+    # The switch is about the map. A list you cannot see is no way to find out
+    # what is out there, so they stay listed and say they are hidden.
+    within("#map-entities") do
+      assert_text "1 hidden on the map"
+      assert_selector ".point-name", text: "Steve"
+    end
+
+    find("#show-mob").check
+    within("#map-entities") { assert_no_text "hidden on the map" }
+    assert_empty console_errors
+  end
+
+  test "dropped items only come through once they are streamed" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-entities']").click
+    assert_not find("#stream-item").checked?
+
+    push_entities([
+      { uuid: "aaa", name: "Steve", x: 1, z: 2 },
+      { uuid: "bbb", kind: "item", type: "item", name: "Diamond", x: 3, z: 4, count: 3 },
+    ])
+    within("#entity-list") { assert_no_text "Diamond" }
+
+    find("#stream-item").check
+    wait_until { @map.world.reload.streaming[:item] }
+    push_entities([{ uuid: "bbb", kind: "item", type: "item", name: "Diamond", x: 3, z: 4, count: 3 }])
+    within("#entity-list") { assert_selector ".point-name", text: "Diamond ×3" }
+
+    fill_in "entity-search", with: "item"
+    within("#entity-list") { assert_selector ".point-name", text: "Diamond ×3" }
+    assert_empty console_errors
+  end
+
+  test "the entity list has a search of its own, and says when nothing is streaming" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    find(".map-tool[data-panel='#map-entities']").click
+    assert_text "Nothing is streaming entities."
+
+    push_entities([
+      { uuid: "aaa", name: "Steve", type: "player", x: 1, z: 2, level: 30 },
+      { uuid: "bbb", type: "villager", job: "Librarian", x: 3, z: 4 },
+    ])
+
+    fill_in "entity-search", with: "level 30"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Steve"
+      assert_no_selector ".point-name", text: "villager"
+    end
+
+    fill_in "entity-search", with: "librarian"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "villager"
+      assert_no_selector ".point-name", text: "Steve"
+    end
+
+    # What kind of thing it is counts as well as what it is called
+    fill_in "entity-search", with: "passive"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "villager"
+      assert_no_selector ".point-name", text: "Steve"
+    end
+
+    # Commas look for several things at once
+    fill_in "entity-search", with: "player, librarian,"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Steve"
+      assert_selector ".point-name", text: "villager"
+    end
+
+    fill_in "entity-search", with: "enderman"
+    within("#map-entities") { assert_text "Nothing matches that." }
+
+    push_entities([{ uuid: "eee", type: "minecraft:zombie_villager", x: 9, z: 9 }])
+    fill_in "entity-search", with: "zombie villager"
+    within("#map-entities") { assert_selector ".point-name", text: "zombie_villager" }
+
+    # One somebody has already tamed is no longer up for taming
+    push_entities([
+      { uuid: "ccc", name: "Rex", type: "wolf", x: 5, z: 6, tamed: true, owner: "Alex" },
+      { uuid: "ddd", name: "Stray", type: "wolf", x: 7, z: 8 },
+    ])
+    fill_in "entity-search", with: "tameable"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Stray"
+      assert_no_selector ".point-name", text: "Rex"
+    end
+    fill_in "entity-search", with: "tamed"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Rex"
+      assert_no_selector ".point-name", text: "Stray"
+    end
+
+    # And it is a panel of its own, not something tucked under the points
+    find(".map-tool[data-panel='#map-index']").click
+    assert_no_selector "#map-entities.open"
+    within("#map-index") { assert_no_selector ".point-name", text: "villager" }
+    assert_empty console_errors
+  end
+
+  test "each thing searched for can say how far from you it is" do
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
+    fill_in "here-coords", with: "0 64 0"
+    click_button "Set"
+    wait_until { page.evaluate_script("!!window.Here.state") }
+
+    find(".map-tool[data-panel='#map-entities']").click
+    push_entities([
+      { uuid: "near", name: "Close Zombie", type: "zombie", x: 5, z: 0 },
+      { uuid: "far", name: "Far Zombie", type: "zombie", x: 50, z: 0 },
+      { uuid: "slime", name: "Far Slime", type: "slime", x: 80, z: 0 },
+    ])
+
+    fill_in "entity-search", with: "hostile<10, slime"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Close Zombie"
+      assert_selector ".point-name", text: "Far Slime"
+      assert_no_selector ".point-name", text: "Far Zombie"
+    end
+
+    fill_in "entity-search", with: ">60"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Far Slime"
+      assert_no_selector ".point-name", text: "Zombie"
+    end
+    assert_empty console_errors
+  end
+
+  test "searching the entity list fades the rest of them on the map" do
+    visit coord_map_path(@map)
+    wait_for_points
+
+    find(".map-tool[data-panel='#map-entities']").click
+    push_entities([
+      { uuid: "aaa", name: "Steve", type: "player", x: 1, z: 2 },
+      { uuid: "bbb", type: "villager", job: "Librarian", x: 3, z: 4 },
+    ])
+
+    assert_equal [false, false], faded_entities, "nothing searched for, nothing faded"
+
+    fill_in "entity-search", with: "steve"
+    assert_equal [false, true], faded_entities
+
+    fill_in "entity-search", with: "librarian"
+    assert_equal [true, false], faded_entities
+
+    # Still on the map, faded, rather than a map with nothing left on it
+    fill_in "entity-search", with: "enderman"
+    assert_equal [true, true], faded_entities
+    assert_equal 2, page.evaluate_script("window.Entities.shown.length")
+    assert_empty console_errors
+  end
+
   private
+
+  def faded_entities
+    page.evaluate_script("window.Entities.list.map((entity) => window.Entities.faded(entity))")
+  end
 
   def console_errors
     page.driver.browser.logs.get(:browser).select { |entry| entry.level == "SEVERE" }.map(&:message)

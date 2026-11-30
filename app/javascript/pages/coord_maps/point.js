@@ -5,7 +5,9 @@ import Settings from "pages/coord_maps/settings";
 import Filter from "pages/coord_maps/filter";
 import Hidden from "pages/coord_maps/hidden";
 import Labels from "pages/coord_maps/labels";
+import Overlay from "pages/coord_maps/overlay";
 import fetchJson from "components/fetchJson";
+import describeAge from "pages/coord_maps/age";
 
 export default class Point {
   static points = [];
@@ -30,6 +32,8 @@ export default class Point {
     notes,
     line_to_ids,
     line_from_ids,
+    overlay,
+    created_at,
   }) {
     this.map = Map.instance;
 
@@ -47,6 +51,9 @@ export default class Point {
     this.notes = notes || "";
     this.line_to_ids = line_to_ids || [];
     this.line_from_ids = line_from_ids || [];
+    this.createdAt = created_at ? new Date(created_at) : null;
+    // Set when it belongs to one of the world's other maps, laid over this one
+    this.overlay = overlay || null;
 
     // Callers that only think in terms of what is on screen
     if (h !== undefined && h !== null) {
@@ -89,8 +96,10 @@ export default class Point {
     return point;
   }
 
+  // Ids are unique across the whole world, so a point on an overlaid map is
+  // found the same way as one of this map's own
   static find(id) {
-    return this.points.find((point) => point.id === Number(id));
+    return this.points.find((point) => point.id === Number(id)) || Overlay.findPoint(id);
   }
 
   // The point you can see is the one you get: when several overlap, the one
@@ -100,8 +109,8 @@ export default class Point {
       const { h1, h2, v1, v2 } = point.outerBounds();
       return h >= h1 && h <= h2 && v >= v1 && v <= v2;
     });
-    if (hits.length < 2) {
-      return hits[0];
+    if (hits.length === 0) {
+      return Overlay.pointAt(h, v);
     }
     return hits.sort((a, b) => a.stackOrder() - b.stackOrder()).pop();
   }
@@ -111,7 +120,7 @@ export default class Point {
     const tolerance = 6 * Map.instance.invZoom;
     let closest = null;
 
-    this.shown.forEach((point) => {
+    [...this.shown, ...Overlay.points()].forEach((point) => {
       point.line_to_ids.forEach((id) => {
         const other = Point.find(id);
         // A line to something taken off the map is not there either
@@ -203,7 +212,7 @@ export default class Point {
   }
 
   static create(point_data) {
-    const point = Point.add(point_data);
+    const point = point_data.overlay ? Overlay.addPoint(point_data) : Point.add(point_data);
     this.form({ ...point_data, id: null, form: false });
     return point;
   }
@@ -224,10 +233,14 @@ export default class Point {
     notes,
     home,
     connect_from_id,
+    overlay,
     form = true,
   }) {
     const map = Map.instance;
     const field = (selector) => document.querySelector(selector);
+    // A point on an overlaid map is edited in that map's own numbers
+    const across = (value) =>
+      overlay && value !== null && value !== undefined ? value / overlay.factor : value;
 
     // A caller that only knows about what is on screen
     const axes = { x, y, z };
@@ -246,9 +259,10 @@ export default class Point {
       field("input#id").value = null;
       field(".delete-coord").classList.add("hidden");
     }
-    field("input#x").value = round(x);
+    field("#point-form").dataset.owner = overlay?.slug || "";
+    field("input#x").value = round(across(x));
     field("input#y").value = round(y);
-    field("input#z").value = round(z);
+    field("input#z").value = round(across(z));
     field("input#color").value = color || "#0160FF";
     field("input#name").value = name || "";
     field("input#tags").value = (tags || []).join(", ");
@@ -281,8 +295,10 @@ export default class Point {
     form.requestSubmit ? form.requestSubmit() : form.submit();
   }
 
+  // Addressed by the world, a point is found on whichever of its maps it is on,
+  // so a point laid over from another map is changed the same way as our own
   static endpoint(id) {
-    const base = Map.instance.pointsUrl;
+    const base = Map.instance.worldPointsUrl;
     return id ? `${base}/${id}` : base;
   }
 
@@ -305,10 +321,12 @@ export default class Point {
     );
   }
 
+  // Never merged into a point already on that spot: undoing the create deletes
+  // whatever id comes back, which would then be the older point
   static post(attrs) {
     return Point.request(
       Point.endpoint(),
-      { method: "POST", body: attrs },
+      { method: "POST", body: { ...attrs, map: attrs.map || Map.instance.key, merge: false } },
       "create that point",
     );
   }
@@ -502,7 +520,7 @@ export default class Point {
   }
 
   toJson() {
-    const skipAttrs = ["map", "line_to_ids", "line_from_ids"];
+    const skipAttrs = ["map", "line_to_ids", "line_from_ids", "createdAt"];
     let json = {};
     for (const key in this) {
       !skipAttrs.includes(key) && (json[key] = this[key]);
@@ -514,9 +532,8 @@ export default class Point {
   // client-only fields like width, which the controller would reject.
   attrs() {
     return {
-      x: this.x,
-      y: this.y,
-      z: this.z,
+      ...this.sourceCoords(),
+      ...(this.overlay ? { map: this.overlay.slug } : {}),
       name: this.name,
       color: this.color,
       shape: this.shape,
@@ -525,6 +542,26 @@ export default class Point {
       tags: this.tags.join(","),
       notes: this.notes,
     };
+  }
+
+  // Where it is on the map it belongs to. An overlaid point that has not been
+  // moved keeps exactly the numbers it came with; one dragged here lands on the
+  // nearest whole block of its own map.
+  sourceCoords() {
+    if (!this.overlay) {
+      return { x: this.x, y: this.y, z: this.z };
+    }
+    const { factor, original } = this.overlay;
+    const back = (value, was) => {
+      if (value === null || value === undefined) {
+        return value;
+      }
+      return was !== null && was !== undefined && value === was * factor
+        ? was
+        : Math.round(value / factor);
+    };
+
+    return { x: back(this.x, original[0]), y: this.y, z: back(this.z, original[2]) };
   }
 
   save(json) {
@@ -566,13 +603,28 @@ export default class Point {
     return `(${this.copyText().replace(/ /g, ", ")})`;
   }
 
+  // Where you died, as the mod pins it, or anything named or marked like one
+  get grave() {
+    return this.icon === GRAVE_ICON || /^grave\b/i.test(this.name);
+  }
+
+  // Seconds since it was first saved, or null for one never saved
+  get age() {
+    return this.createdAt ? (Date.now() - this.createdAt.getTime()) / 1000 : null;
+  }
+
+  // A grave is only worth going back to for so long, so it says how old it is
+  get title() {
+    return this.grave && this.createdAt ? `${this.name} · ${describeAge(this.age)}` : this.name;
+  }
+
   // What the label is made of, so that measuring it and drawing it can never
   // disagree about how much room it takes
   labelLines() {
     const lines = [];
 
     if (this.name) {
-      lines.push({ text: this.name, font: "11px Arial", dy: 4, alpha: 1 });
+      lines.push({ text: this.title, font: "11px Arial", dy: 4, alpha: 1 });
     }
     if (Settings.get("coords")) {
       lines.push({
@@ -713,6 +765,8 @@ export default class Point {
     });
   }
 }
+
+const GRAVE_ICON = "\u{1FAA6}";
 
 const rank = (item) => (item.faded ? 0 : item.pinned ? 2 : 1);
 

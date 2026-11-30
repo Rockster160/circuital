@@ -4,6 +4,8 @@ import { addMapListeners } from "pages/coord_maps/mouse_interactions";
 
 const MIN_ZOOM = 0.002;
 const MAX_ZOOM = 40;
+// Blocks along a chunk's side, and the height of a chunk section
+const CHUNK = 16;
 
 export default class Map {
   static #instance = null;
@@ -22,6 +24,8 @@ export default class Map {
     this.id = Number(data.mapId);
     this.name = data.mapName;
     this.world = data.world;
+    // What settings are kept against, since a world's address can change
+    this.worldId = Number(data.worldId) || null;
     this.axes = data.axes || "xz";
     this.defaultPlane = data.axes === "xy" ? "xy" : "xz";
     this.hasElevation = data.elevation === "true";
@@ -32,12 +36,18 @@ export default class Map {
     this.worldMaps = [];
 
     this.pointsUrl = data.pointsUrl;
+    this.worldPointsUrl = data.worldPointsUrl;
     this.shapesUrl = data.shapesUrl;
     this.stateUrl = data.stateUrl;
     this.hereUrl = data.hereUrl;
+    this.entitiesUrl = data.entitiesUrl;
 
     // Its id first, then the names it used to be filed under
-    Settings.load([this.id, this.key, data.defaultMap === "true" ? this.world : null]);
+    Settings.load(
+      [this.id, this.key, data.defaultMap === "true" ? this.world : null],
+      parseSettings(data.settings),
+      this.worldId,
+    );
 
     this.zoom = 1;
     this.x = -100;
@@ -69,6 +79,36 @@ export default class Map {
     }
     this.homePointId = state.home_point_id || null;
     this.worldMaps = state.world?.maps || [];
+  }
+
+  // Becomes another of the world's maps, on the same page and canvas: its
+  // address, how it is drawn, and how this browser last looked at it
+  retarget(other) {
+    clearTimeout(this.viewTimer);
+
+    this.key = other.friendly_url;
+    this.id = other.id;
+    this.name = other.name;
+    this.axes = other.axes || "xz";
+    this.defaultPlane = this.axes === "xy" ? "xy" : "xz";
+    this.hasElevation = this.axes === "xyz";
+    this.scale = other.scale || 1;
+    this.homePointId = null;
+    this.mouse = null;
+
+    const base = `/map/${encodeURIComponent(other.friendly_url)}`;
+    this.pointsUrl = `${base}/coord_points`;
+    this.shapesUrl = `${base}/coord_shapes`;
+    this.stateUrl = `${base}/state`;
+    this.canvas.dataset.map = other.friendly_url;
+
+    Settings.load([other.id, other.friendly_url], other.settings || {}, this.worldId);
+  }
+
+  // Where the middle of the canvas is on the map. The view turns about the
+  // middle, so this holds however it is turned.
+  centre() {
+    return [this.absX(this.width / 2), this.absV(this.height / 2)];
   }
 
   // The rest of this world, which is all that can be laid over this map
@@ -197,6 +237,20 @@ export default class Map {
     const [cos, sin] = [Math.cos(-this.rotation), Math.sin(-this.rotation)];
 
     return [dx * cos - dy * sin, dx * sin + dy * cos];
+  }
+
+  // Where a position in world space lands in the plane on screen, scaled by
+  // whatever another of this world's maps counts in. Only the ground is
+  // scaled between maps, never the height.
+  planeFor(position, factor = 1) {
+    const h = position?.[this.horizontalAxis];
+    const v = position?.[this.verticalAxis];
+    if (h === null || h === undefined || v === null || v === undefined) {
+      return null;
+    }
+    const scaled = (axis, value) => (axis === "y" ? value : value * factor);
+
+    return [scaled(this.horizontalAxis, h), scaled(this.verticalAxis, v)];
   }
 
   // Where a world coordinate actually lands on the canvas
@@ -516,9 +570,18 @@ export default class Map {
       }
     }
 
+    // Counting in chunks, a line between two chunk boundaries is only there to
+    // count blocks by, so it is dashed and the boundaries stay solid
+    const chunks = Settings.get("gridStep") === "chunks";
+    const between = ({ value }) => chunks && Math.round(value) % CHUNK !== 0;
+
     ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
-    lines.filter(({ value }) => value !== 0).forEach(({ segment }) => this.drawLine(...segment));
+    const rest = lines.filter(({ value }) => value !== 0);
+    rest.filter((line) => !between(line)).forEach(({ segment }) => this.drawLine(...segment));
+    ctx.setLineDash([4, 4]);
+    rest.filter(between).forEach(({ segment }) => this.drawLine(...segment));
+    ctx.setLineDash([]);
 
     ctx.strokeStyle = colors.axis;
     ctx.lineWidth = 2;
@@ -628,4 +691,12 @@ function spin(x, y, cx, cy, angle) {
   const [dx, dy] = [x - cx, y - cy];
 
   return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+}
+
+function parseSettings(text) {
+  try {
+    return JSON.parse(text || "{}") || {};
+  } catch {
+    return {};
+  }
 }

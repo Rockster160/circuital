@@ -1,0 +1,16 @@
+<div class="container">
+  <%= form_with(model: @world, local: true) do |f| %>
+    <div class="field">
+      <%= f.label :name %> </br>
+      <%= f.text_field :name, class: "form-control" %>
+      <p class="field-hint">
+        Starts with an Overworld, a Nether at a scale of 8 and an End, named the way the game
+        reports them, so positions and pins from any dimension land on the right map.
+      </p>
+    </div>
+
+    <div class="actions">
+      <%= f.submit "Create World", class: :btn %>
+    </div>
+  <% end %>
+</div>

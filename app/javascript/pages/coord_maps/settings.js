@@ -32,18 +32,36 @@ const DEFAULTS = {
   coords: true,
   edgeMarkers: true,
   compass: true,
+  showMobs: true,
+  showItems: true,
+  showOther: true,
+  entityRange: null,
   gridLabels: true,
   gridStep: "decimal",
   pointOrder: "name",
+  followDimension: true,
   followHere: false,
   followHerePan: false,
   rememberView: true,
   plane: null,
   overlays: [],
+  // Set once someone here has switched a map on or off over this one themselves
+  overlaysChosen: false,
   view: null,
   tags: [],
   hidden: { points: [], shapes: [] },
 };
+
+// What belongs to one map's own ground: where it was left, which of its points
+// are taken off, and what is laid over it. Everything else is how you like to
+// look at a map, which stays as it is going between a world's maps.
+const PER_MAP = ["overlays", "overlaysChosen", "view", "hidden"];
+
+const perMap = (key) => PER_MAP.includes(key);
+
+function pick(values, keep) {
+  return Object.fromEntries(Object.entries(values || {}).filter(([key]) => keep(key)));
+}
 
 function read(key) {
   try {
@@ -56,21 +74,38 @@ function read(key) {
 
 export default class Settings {
   static #values = { ...DEFAULTS };
+  // What this map starts from, before anyone here has chosen anything
+  static #defaults = { ...DEFAULTS };
   static #key = "coord-map";
+  static #worldKey = null;
   static #callbacks = [];
 
   // Settings are kept against the map's id, which never changes. Older ones
   // were kept against its address, so anything found under a name the map used
   // to answer to is adopted and written back under the id - renaming a map
   // costs you nothing.
-  static load(candidates) {
+  //
+  // The map itself can say how it should first look - a grid, which maps lie
+  // over it - and that fills in whatever this browser has never set.
+  //
+  // All but the few that are about one map's own ground are kept against the
+  // world instead, so swapping maps leaves them alone. A world with nothing of
+  // its own yet starts from what this map had, from before they moved there.
+  static load(candidates, mapDefaults = {}, world = null) {
     const keys = [].concat(candidates).filter(Boolean).map((name) => `coord-map:${name}`);
     Settings.#key = keys[0] || "coord-map:default";
+    Settings.#worldKey = world ? `coord-map-world:${world}` : null;
 
     const stored = keys.map(read).find(Boolean);
-    Settings.#values = { ...DEFAULTS, ...(stored || {}) };
+    const shared = (Settings.#worldKey && read(Settings.#worldKey)) || stored;
+    Settings.#defaults = { ...DEFAULTS, ...mapDefaults };
+    Settings.#values = {
+      ...Settings.#defaults,
+      ...pick(shared, (key) => !perMap(key)),
+      ...pick(stored, perMap),
+    };
 
-    if (stored) {
+    if (stored || shared) {
       Settings.save();
     }
     Settings.#notify();
@@ -115,7 +150,7 @@ export default class Settings {
   }
 
   static reset() {
-    Settings.#values = { ...DEFAULTS };
+    Settings.#values = { ...Settings.#defaults };
     Settings.save();
     Settings.#notify();
   }
@@ -140,7 +175,12 @@ export default class Settings {
 
   static save() {
     try {
-      localStorage.setItem(Settings.#key, JSON.stringify(Settings.#values));
+      if (!Settings.#worldKey) {
+        localStorage.setItem(Settings.#key, JSON.stringify(Settings.#values));
+        return;
+      }
+      localStorage.setItem(Settings.#key, JSON.stringify(pick(Settings.#values, perMap)));
+      localStorage.setItem(Settings.#worldKey, JSON.stringify(pick(Settings.#values, (key) => !perMap(key))));
     } catch {
       // Private browsing, a full quota - not worth interrupting the map for
     }

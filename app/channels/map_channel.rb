@@ -5,7 +5,14 @@ class MapChannel < ApplicationCable::Channel
       friendly_url: world.friendly_url,
       default_map_id: world.default_map&.id,
       maps: world.coord_maps.order(:id).map do |map|
-        { id: map.id, name: map.name, friendly_url: map.friendly_url, scale: map.scale }
+        {
+          id:           map.id,
+          name:         map.name,
+          friendly_url: map.friendly_url,
+          scale:        map.scale,
+          axes:         map.axes,
+          settings:     map.settings,
+        }
       end,
     }
   end

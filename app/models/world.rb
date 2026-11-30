@@ -5,11 +5,13 @@
 #  id             :bigint           not null, primary key
 #  friendly_url   :text
 #  here_at        :datetime
+#  here_details   :json             not null
 #  here_x         :float
 #  here_y         :float
 #  here_yaw       :float
 #  here_z         :float
 #  name           :text
+#  streaming      :json             not null
 #  created_at     :datetime         not null
 #  updated_at     :datetime         not null
 #  default_map_id :bigint
@@ -25,6 +27,31 @@
 #  fk_rails_...  (default_map_id => coord_maps.id) ON DELETE => nullify
 #
 class World < ApplicationRecord
+  # A Minecraft world's dimensions, named the way the game reports them so a
+  # position pushed from any of them lands on the right map without setup.
+  # The Overworld and Nether are laid over each other, so whichever one you are
+  # on shows the other underneath it; the End has nothing to line up with.
+  MINECRAFT_MAPS = [
+    { name: "Overworld", scale: 1, overlays: ["Nether"] },
+    { name: "Nether",    scale: 8, overlays: ["Overworld"] },
+    { name: "End",       scale: 1, overlays: [] },
+  ].freeze
+
+  # How any of them looks to someone opening it for the first time
+  MINECRAFT_SETTINGS = {
+    gridStep: :chunks,
+  }.freeze
+
+  # The kinds of entity a sender can stream, and whether the map wants each one
+  # until somebody says otherwise. Mobs are what most people open the panel
+  # for; dropped items and everything else are asked for when wanted, since a
+  # sender only sends what is asked for.
+  STREAMING = {
+    mob:   true,
+    item:  false,
+    other: false,
+  }.freeze
+
   has_many :coord_maps, dependent: :nullify
 
   belongs_to :here_map, class_name: "CoordMap", optional: true
@@ -69,6 +96,35 @@ class World < ApplicationRecord
       coord_maps.find_by(friendly_url: "#{friendly_url}-#{name.to_s.parameterize}")
   end
 
+  # Found by name however it was written, so asking for the same world twice
+  # gets the one already made rather than a second copy
+  def self.named(name)
+    return nil if name.blank?
+
+    find_by("lower(name) = ?", name.to_s.downcase)
+  end
+
+  # Any already here are left alone, settings and all, so running it on a world
+  # that has some of them only fills in the rest
+  def add_minecraft_maps!
+    transaction do
+      maps = MINECRAFT_MAPS.to_h { |attributes|
+        name = attributes[:name]
+        [name, map_named(name) || coord_maps.create!(attributes.slice(:name, :scale))]
+      }
+
+      MINECRAFT_MAPS.each do |attributes|
+        map = maps[attributes[:name]]
+        next if map.settings.present?
+
+        overlays = attributes[:overlays].map { |name| maps[name].friendly_url }
+        map.update!(settings: MINECRAFT_SETTINGS.merge(overlays:))
+      end
+
+      update!(default_map: maps["Overworld"]) if default_map_id.nil?
+    end
+  end
+
   def here
     return nil if here_x.nil?
 
@@ -79,7 +135,21 @@ class World < ApplicationRecord
       yaw: here_yaw,
       map: here_map&.name,
       at: here_at && (here_at.to_f * 1000).round,
+      details: here_details || {},
     }
+  end
+
+  # Every kind, on or off, however little of it has been changed
+  def streaming
+    STREAMING.to_h { |kind, wanted| [kind, super().fetch(kind.to_s, wanted)] }
+  end
+
+  # Only the kinds it names, and only as true or false
+  def stream!(changes)
+    changes = changes.to_h.stringify_keys.slice(*STREAMING.keys.map(&:to_s))
+    cast = changes.transform_values { |value| ActiveModel::Type::Boolean.new.cast(value) == true }
+
+    update!(streaming: self[:streaming].merge(cast))
   end
 
   def here=(attrs)
@@ -92,6 +162,7 @@ class World < ApplicationRecord
       here_yaw: attrs[:yaw] && Coordinates.wrap_degrees(attrs[:yaw]),
       here_map_id: attrs[:map_id],
       here_at: attrs[:x].nil? ? nil : (attrs[:at] || Time.current),
+      here_details: attrs[:x].nil? ? {} : (attrs[:details] || {}),
     )
   end
 
@@ -107,23 +178,23 @@ class World < ApplicationRecord
   #
   # Naming a map is how you move between the world's maps; leaving it out
   # keeps you on the one you were already on.
-  def move_here(x:, y: nil, z: nil, yaw: nil, map: nil, at: nil)
+  def move_here(x:, y: nil, z: nil, yaw: nil, map: nil, at: nil, details: nil)
     return :nowhere if x.nil?
 
-    with_lock { take_position(x:, y:, z:, yaw:, map:, at:) }
+    with_lock { take_position(x:, y:, z:, yaw:, map:, at:, details:) }
   end
 
   private
 
   # Held inside the row lock, so two messages handled at the same moment
   # cannot both read the old position and both decide they are the newer one
-  def take_position(x:, y:, z:, yaw:, map:, at:)
+  def take_position(x:, y:, z:, yaw:, map:, at:, details:)
     return :stale if at && here_at && at < here_at
 
     on = map.present? ? map_named(map) : (here_map || default_map)
     return :unknown_map if map.present? && on.nil?
 
-    update!(here: { x:, y:, z:, yaw:, map_id: on&.id, at: at })
+    update!(here: { x:, y:, z:, yaw:, map_id: on&.id, at: at, details: details })
     :moved
   end
 

@@ -1,22 +1,31 @@
 import consumer from "channels/consumer"
 import Here from "pages/coord_maps/here";
+import Entities from "pages/coord_maps/entities";
 
 // A channel of its own for the position, so streaming it does not drag the
 // whole map along on every tick.
 // One stream for the whole world: every map on it works out for itself
 // whether the reported position means them
-const world_id = document.getElementById("coord-map").dataset.world;
+// Only a page with a map on it has a world to listen to
+const canvas = document.getElementById("coord-map");
 
-const subscription = consumer.subscriptions.create(
-  { channel: "HereChannel", world: world_id },
-  {
-    received(data) {
-      // Nothing is kept but the newest: anything before it is already stale
-      Here.adopt(data.here)
-    },
-  }
-);
+if (canvas) {
+  const subscription = consumer.subscriptions.create(
+    { channel: "HereChannel", world: canvas.dataset.world },
+    {
+      received(data) {
+        // Nothing is kept but the newest: anything before it is already stale.
+        // Which kinds of entity are wanted can also come on its own, with no
+        // position in it to adopt.
+        if ("here" in data) {
+          Here.adopt(data.here);
+        }
+        Entities.adoptStreaming(data.streaming);
+      },
+    }
+  );
 
-// Every push is answered with the position the server ended up holding, which
-// is how whatever sent it knows it landed.
-Here.connect((position) => subscription.perform("push", position));
+  // Every push is answered with the position the server ended up holding,
+  // which is how whatever sent it knows it landed.
+  Here.connect((position) => subscription.perform("push", position));
+}

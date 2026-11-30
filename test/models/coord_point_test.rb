@@ -101,6 +101,26 @@ class CoordPointTest < ActiveSupport::TestCase
     assert_equal point.id, map.reload.home_point_id
   end
 
+  test "a saved point taken in by another on its spot hands over its lines and is gone" do
+    map = CoordMap.create!(name: "Merge Map")
+    before = map.coord_points.create!(coords(x: 0, z: 0, name: "Before"))
+    kept = map.coord_points.create!(coords(x: 5, y: 15, z: 5, name: ""))
+    dropped = map.coord_points.create!(coords(x: 5, y: 15, z: 5, name: "Portal", home: true))
+    after = map.coord_points.create!(coords(x: 9, z: 9, name: "After"))
+    before.update!(connect_to_id: kept.id)
+    dropped.update!(connect_to_id: after.id)
+    kept.update!(connect_to_id: dropped.id)
+
+    assert_equal kept, CoordPoint.on_same_spot_as(dropped)
+    kept.absorb!(dropped)
+
+    assert_not CoordPoint.exists?(dropped.id)
+    assert_equal "Portal", kept.reload.name
+    assert_equal [after.id], kept.line_to_ids, "the line between the two goes with it"
+    assert_equal [before.id], kept.line_from_ids
+    assert_equal kept.id, map.reload.home_point_id
+  end
+
   private
 
   def build(attrs)

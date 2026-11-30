@@ -6,12 +6,16 @@ import History from "pages/coord_maps/history";
 import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
 import Here from "pages/coord_maps/here";
+import Entities from "pages/coord_maps/entities";
 import Hidden from "pages/coord_maps/hidden";
 import Toast from "components/toast";
 import fetchJson from "components/fetchJson";
+import describeAge from "pages/coord_maps/age";
+import searchable from "pages/coord_maps/searchable";
 import shapeIcon from "pages/coord_maps/shape_icon";
 import { openShape } from "pages/coord_maps/shape_form";
 import { destroyPoint, destroyShape, copyPoint, jumpToPoint } from "pages/coord_maps/actions";
+import { showMap, onShowMap } from "pages/coord_maps/world_maps";
 
 let query = "";
 let lastScale = "";
@@ -43,16 +47,20 @@ export function initPanels(instance) {
     syncSettingsInputs();
     applyChrome();
     renderPoints();
+    renderEntities();
+    showEntityPanel();
   });
   History.onChange(renderHistory);
 
   syncSettingsInputs();
   applyChrome();
+  showEntityPanel();
   renderHiddenCount();
   renderHistory();
   renderShapes();
   bindOverlay();
   bindHere();
+  bindEntities();
 }
 
 export function togglePanel(selector) {
@@ -69,8 +77,9 @@ export function togglePanel(selector) {
     button.classList.toggle("active", showing && button.dataset.panel === selector);
   });
 
-  if (showing && selector === "#map-index") {
-    document.querySelector("#point-search").focus();
+  const search = { "#map-index": "#point-search", "#map-entities": "#entity-search" }[selector];
+  if (showing && search) {
+    document.querySelector(search).focus();
   }
 }
 
@@ -145,7 +154,7 @@ function bindToolbar(map) {
 function bindSearch() {
   const input = document.querySelector("#point-search");
   input.addEventListener("input", () => {
-    query = input.value.trim().toLowerCase();
+    query = searchable(input.value).trim();
     renderPoints();
     renderShapes();
   });
@@ -175,6 +184,7 @@ function bindSettings() {
   on("#setting-coords", "change", (evt) => Settings.set("coords", evt.target.checked));
   on("#setting-edges", "change", (evt) => Settings.set("edgeMarkers", evt.target.checked));
   on("#setting-compass", "change", (evt) => Settings.set("compass", evt.target.checked));
+  on("#setting-follow-dimension", "change", (evt) => Settings.set("followDimension", evt.target.checked));
   on("#setting-grid-labels", "change", (evt) => Settings.set("gridLabels", evt.target.checked));
   on("#setting-remember-view", "change", (evt) => Settings.set("rememberView", evt.target.checked));
   on("#reset-settings", "click", () => Settings.reset());
@@ -230,9 +240,12 @@ function bindHere() {
     renderHereRow();
   });
 
+  document.querySelector("#readout-coords").addEventListener("click", () => Here.centre());
+
   Here.onChange(() => {
     renderHereNote();
     renderHereRow();
+    renderHereReadout();
     if (Settings.get("pointOrder") === "here") {
       renderPoints();
     }
@@ -242,6 +255,32 @@ function bindHere() {
   setInterval(renderHereNote, 5000);
   renderHereNote();
   renderHereRow();
+  renderHereReadout();
+}
+
+// Up beside the tools: where you are, and whatever else is being said about
+// you. It is about you rather than about any one place on the map, so it sits
+// in the chrome instead of out on the canvas.
+function renderHereReadout() {
+  const bar = document.querySelector("#here-readout");
+  if (!bar) {
+    return;
+  }
+
+  bar.classList.toggle("hidden", !Here.known);
+  if (!Here.known) {
+    return;
+  }
+
+  document.querySelector("#readout-coords").textContent = Here.coordsText();
+
+  // The coordinates are that map's, not this one's, which is worth saying
+  const elsewhere = document.querySelector("#readout-elsewhere");
+  elsewhere.textContent = Here.onThisMap ? "" : `on ${Here.state.map}`;
+
+  const host = document.querySelector("#readout-details");
+  host.innerHTML = "";
+  detailChips(Here.details).forEach((chip) => host.appendChild(chip));
 }
 
 // Kept above the list and out of it, so moving does not redraw every point and
@@ -335,60 +374,262 @@ function renderHereNote() {
   note.textContent = `${Here.coordsText()}, ${facing}${where}, ${describeAge(Here.age)}.`;
 }
 
-function describeAge(seconds) {
-  if (seconds === null) {
-    return "set at some point";
-  }
-  if (seconds < 10) {
-    return "just now";
-  }
-  if (seconds < 90) {
-    return `${Math.round(seconds)}s ago`;
-  }
-  if (seconds < 5400) {
-    return `${Math.round(seconds / 60)}m ago`;
-  }
+// Whatever is being streamed into the world right now. Nothing is edited
+// here - a row is somewhere to look, and a way to go and see it.
+function bindEntities() {
+  const search = document.querySelector("#entity-search");
+  // The search lives with the entities rather than here: the list is not the
+  // only thing that answers to it, since the map fades whatever it leaves out
+  search.addEventListener("input", () => Entities.look(search.value));
 
-  return `${Math.round(seconds / 3600)}h ago`;
+  const range = document.querySelector("#entity-range");
+  range.addEventListener("input", () => {
+    const value = Number(range.value);
+    Settings.set("entityRange", value > 0 ? value : null);
+  });
+
+  // Moving changes what is in reach, even with no new list to say so
+  Here.onChange(() => (Entities.range || Entities.lookingByDistance) && renderEntities());
+
+  Entities.onChange(renderEntities);
+  bindEntityKinds();
+
+  // Laying a map over this one can bring entities into view, or take them away
+  Overlay.onChange(renderEntities);
+
+  // The note carries how long ago the list arrived, which goes stale on its own
+  setInterval(renderEntityNote, 5000);
+  renderEntities();
 }
 
-// Only this world's other maps, each with its own live subscription
-function bindOverlay() {
-  Overlay.onChange(renderOverlays);
-  Point.onChange(renderOverlays);
-  renderOverlays();
+// Stream is the world's, and goes to whatever is sending: ticked, the game
+// sends that kind; unticked, it sends none of it. Show is this page's own, and
+// only decides what is drawn on the map.
+function bindEntityKinds() {
+  document.querySelectorAll("[data-stream]").forEach((box) => {
+    box.addEventListener("change", () => {
+      const kind = box.dataset.stream;
+      Entities.stream(kind, box.checked).catch((error) =>
+        Toast.error(`Could not change what is streamed. ${error.message}`));
+    });
+  });
+
+  document.querySelectorAll("[data-show]").forEach((box) => {
+    box.addEventListener("change", () => Settings.set(showSetting(box.dataset.show), box.checked));
+  });
 }
 
-function renderOverlays() {
-  const host = document.querySelector("#overlay-list");
-  const note = document.querySelector("#overlay-note");
-  if (!host) {
+function showSetting(kind) {
+  return { mob: "showMobs", item: "showItems", other: "showOther" }[kind];
+}
+
+function syncEntityKinds() {
+  Entities.kinds.forEach((kind) => {
+    const stream = document.querySelector(`#stream-${kind}`);
+    const show = document.querySelector(`#show-${kind}`);
+    if (!stream || !show) {
+      return;
+    }
+    stream.checked = Entities.streams(kind);
+    show.checked = Entities.shows(kind);
+  });
+}
+
+// The switches live in the panel, so it can always be opened to turn them
+// back on. Turned off, the button is dimmed and there is nothing to search.
+function showEntityPanel() {
+  const button = document.querySelector(".map-tool[data-panel='#map-entities']");
+  if (!button) {
     return;
   }
 
-  const others = map.otherMaps;
-  document.querySelector("#overlay-field").classList.toggle("hidden", others.length === 0);
+  button.classList.toggle("off", !Entities.listening);
+  document.querySelector("#entity-search").classList.toggle("hidden", !Entities.listening);
+}
+
+function renderEntities() {
+  const host = document.querySelector("#entity-list");
+  if (!host) {
+    return;
+  }
+  syncEntityKinds();
+  showEntityPanel();
+  renderEntityNote();
   host.innerHTML = "";
 
-  others.forEach((other) => {
-    const label = document.createElement("label");
-    label.className = "check";
+  const matches = Entities.shown.filter((entity) => Entities.matches(entity));
 
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = Overlay.showing(other.friendly_url);
-    box.addEventListener("change", () => Overlay.toggle(other.friendly_url));
-    label.appendChild(box);
+  // With nothing to list, the note above has already said why
+  if (matches.length === 0) {
+    if (Entities.looking) {
+      const empty = document.createElement("p");
+      empty.className = "point-empty";
+      empty.textContent = "Nothing matches that.";
+      host.appendChild(empty);
+    }
+    return;
+  }
 
-    const scale = other.scale === map.scale ? "" : ` — ×${describeFactor(other.scale / map.scale)}`;
-    label.append(`${other.name}${scale}`);
-    host.appendChild(label);
-  });
+  matches.forEach((entity) => host.appendChild(entityRow(entity)));
+}
 
-  const shown = Overlay.entries.length;
-  note.textContent = shown === 0
+function renderEntityNote() {
+  const note = document.querySelector("#entity-note");
+  if (!note) {
+    return;
+  }
+
+  if (!Entities.listening) {
+    note.textContent = "Nothing is being streamed. Tick what you want the game to send.";
+    return;
+  }
+
+  if (!Entities.known) {
+    note.textContent = "Nothing is streaming entities.";
+    return;
+  }
+
+  if (!Entities.fresh) {
+    note.textContent = `Nothing since ${describeAge(Entities.age)} — out of date, so they are off the map.`;
+    return;
+  }
+
+  const count = Entities.shown.length;
+  const far = Entities.outOfRange;
+  const missing = Entities.list.filter((entity) => Entities.streamed(entity)).length - count - far;
+  const elsewhere = missing > 0 ? `, ${missing} on maps not shown here` : "";
+  const reach = !Entities.range
     ? ""
-    : `${shown} map${shown === 1 ? "" : "s"} laid over this one, following along as ${shown === 1 ? "it changes" : "they change"}.`;
+    : Here.known
+      ? `, ${far} further than ${Entities.range} blocks away`
+      : ", with no position to measure the distance from";
+  // Still listed when they are turned off - the switch is about the map, and
+  // a list you cannot see is no way to find out what is out there
+  const hidden = Entities.shown.filter((entity) => !Entities.drawn(entity)).length;
+  const drawn = hidden === 0 ? "" : `, ${hidden} hidden on the map`;
+
+  note.textContent = `${count} being streamed${reach}${elsewhere}, ${describeAge(Entities.age)}${drawn}.`;
+}
+
+function entityRow(entity) {
+  const row = document.createElement("div");
+  row.className = "point-row";
+
+  const swatch = document.createElement("span");
+  // The same shape it has on the map
+  swatch.className = `entity-swatch ${Entities.kindOf(entity)}`;
+  swatch.style.backgroundColor = Entities.color(entity);
+  row.appendChild(swatch);
+
+  const label = document.createElement("button");
+  label.type = "button";
+  label.className = "point-label";
+  label.title = "Centre on this";
+  label.addEventListener("click", () => Entities.jump(entity));
+
+  const name = document.createElement("span");
+  name.className = "point-name";
+  name.textContent = Entities.title(entity);
+  label.appendChild(name);
+
+  const coords = document.createElement("span");
+  coords.className = "point-coords";
+  coords.textContent = Entities.coordsText(entity);
+  label.appendChild(coords);
+
+  // Whatever else the sender said about it, each on its own chip so a long
+  // run of them wraps rather than running off the side
+  const extras = detailChips(Entities.details(entity));
+  if (extras.length) {
+    const host = document.createElement("span");
+    host.className = "entity-details";
+
+    extras.forEach((chip) => host.appendChild(chip));
+    label.appendChild(host);
+  }
+
+  const distance = Entities.distance(entity);
+  const detail = [
+    Entities.subtitle(entity),
+    Entities.elsewhere(entity) ? `on ${entity.map}` : null,
+    distance === null ? null : `${Math.round(distance)} blocks away`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (detail) {
+    const notes = document.createElement("span");
+    notes.className = "point-notes";
+    notes.textContent = detail;
+    label.appendChild(notes);
+  }
+
+  // What else it answers to in the search, so the words are there to see
+  const tags = document.createElement("span");
+  tags.className = "point-notes entity-tags";
+  tags.textContent = Entities.tags(entity).join(" · ");
+  label.appendChild(tags);
+
+  row.appendChild(label);
+  return row;
+}
+
+// The world's maps side by side along the toolbar: a name to open that map,
+// and beside each of the others whether its points are laid over this one
+function bindOverlay() {
+  Overlay.onChange(renderMapSwitch);
+  Point.onChange(renderMapSwitch);
+  onShowMap(() => {
+    renderMapSwitch();
+    renderPlanes();
+    document.querySelector("#edit-map").href = `/map/${encodeURIComponent(map.key)}/edit`;
+  });
+  renderMapSwitch();
+}
+
+function renderMapSwitch() {
+  const host = document.querySelector("#map-switch");
+  const maps = map.worldMaps || [];
+  host.classList.toggle("hidden", maps.length < 2);
+  host.innerHTML = "";
+
+  maps.forEach((other) => {
+    const current = other.id === map.id;
+    const item = document.createElement("span");
+    item.className = current ? "switch-map current" : "switch-map";
+
+    // A button, not a link: the page swaps maps in place and never leaves
+    const swap = document.createElement("button");
+    swap.type = "button";
+    swap.className = "switch-name";
+    swap.textContent = other.name;
+    swap.title = current ? `Showing the ${other.name}` : `Swap to the ${other.name}`;
+    if (current) {
+      swap.setAttribute("aria-current", "true");
+    } else {
+      swap.addEventListener("click", () => showMap(other));
+    }
+    item.appendChild(swap);
+
+    if (!current) {
+      item.appendChild(overlayToggle(other));
+    }
+    host.appendChild(item);
+  });
+}
+
+function overlayToggle(other) {
+  const shown = Overlay.showing(other.friendly_url);
+  const scale = other.scale === map.scale ? "" : `, scaled ×${describeFactor(other.scale / map.scale)}`;
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "switch-show";
+  toggle.setAttribute("aria-pressed", String(shown));
+  toggle.textContent = shown ? "\u25C9" : "\u25CB";
+  toggle.title = `${shown ? "Hide" : "Show"} the ${other.name}'s points on this map${scale}`;
+  toggle.addEventListener("click", () => Overlay.toggle(other.friendly_url));
+
+  return toggle;
 }
 
 function describeFactor(factor) {
@@ -424,6 +665,11 @@ function syncSettingsInputs() {
   set("#setting-coords", "checked", values.coords);
   set("#setting-edges", "checked", values.edgeMarkers);
   set("#setting-compass", "checked", values.compass);
+  // Not while it is being typed into, which would fight the cursor
+  if (document.activeElement !== document.querySelector("#entity-range")) {
+    set("#entity-range", "value", values.entityRange ?? "");
+  }
+  set("#setting-follow-dimension", "checked", values.followDimension);
   set("#setting-follow-here", "checked", values.followHere);
   set("#setting-follow-here-pan", "checked", values.followHerePan);
   set("#setting-grid-labels", "checked", values.gridLabels);
@@ -510,7 +756,7 @@ function renderShapes() {
   const matches = Shape.shapes.filter(
     (shape) =>
       !query ||
-      `${shape.name} ${shape.notes} ${shape.summary()}`.toLowerCase().includes(query),
+      searchable(`${shape.name} ${shape.notes} ${shape.summary()}`).includes(query),
   );
 
   if (matches.length === 0) {
@@ -619,9 +865,7 @@ function matchesQuery(point) {
   if (!query) {
     return true;
   }
-  return [point.name, point.tags.join(" "), point.notes, point.copyText()]
-    .join(" ")
-    .toLowerCase()
+  return searchable([point.name, point.tags.join(" "), point.notes, point.copyText()].join(" "))
     .includes(query);
 }
 
@@ -710,6 +954,22 @@ function rowActions(actions) {
   });
 
   return host;
+}
+
+// A name and a value apiece. Nothing here knows what any of them mean, so
+// they are shown exactly as they were sent.
+function detailChips(pairs) {
+  return pairs.map(([key, text]) => {
+    const chip = document.createElement("span");
+    chip.className = "entity-detail";
+    chip.append(key);
+
+    const value = document.createElement("b");
+    value.textContent = text;
+    chip.appendChild(value);
+
+    return chip;
+  });
 }
 
 // An eye, struck through when the thing is off the map

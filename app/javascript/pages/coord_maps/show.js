@@ -7,6 +7,7 @@ import Shape from "pages/coord_maps/shape";
 import Overlay from "pages/coord_maps/overlay";
 import Labels from "pages/coord_maps/labels";
 import Here from "pages/coord_maps/here";
+import Entities from "pages/coord_maps/entities";
 import Hidden from "pages/coord_maps/hidden";
 import Map from "pages/coord_maps/map";
 import History from "pages/coord_maps/history";
@@ -19,6 +20,7 @@ import { initColorClipboard } from "pages/coord_maps/color_clipboard";
 import drawCompass, { compassCentre, compassContains } from "pages/coord_maps/compass";
 import { destroyPoint, copyPoint } from "pages/coord_maps/actions";
 import fetchJson from "components/fetchJson";
+import { followDimension } from "pages/coord_maps/world_maps";
 
 let map = null;
 
@@ -33,6 +35,7 @@ fullCanvasTick("coord-map", {
     window.Shape = Shape;
     window.Overlay = Overlay;
     window.Here = Here;
+    window.Entities = Entities;
     window.compass = { centre: compassCentre, contains: compassContains };
     window.History = History;
 
@@ -43,6 +46,8 @@ fullCanvasTick("coord-map", {
     initColorClipboard();
     Filter.restore();
     Hidden.restore();
+    Entities.watch();
+    followDimension();
 
     Point.onChange((points, added) => History.noteCreated(added));
     Point.onState((data) => {
@@ -68,6 +73,7 @@ fullCanvasTick("coord-map", {
     Shape.draw();
     Overlay.draw();
     Point.draw();
+    Entities.draw();
     Here.draw();
     map.drawOverlays();
 
@@ -232,6 +238,10 @@ Keyboard.on("Space", (evt) => {
 });
 
 Keyboard.on("i", () => !typing() && !Modal.shown() && togglePanel("#map-index"));
+Keyboard.on(
+  "e",
+  () => !typing() && !Modal.shown() && togglePanel("#map-entities"),
+);
 Keyboard.on("s", () => !typing() && !Modal.shown() && togglePanel("#map-settings"));
 Keyboard.on(["Shift+?", "h"], () => !typing() && !Modal.shown() && togglePanel("#map-legend"));
 Keyboard.on("m", () => !typing() && !Modal.shown() && toggleMeasure(map));
@@ -259,6 +269,8 @@ form.addEventListener("submit", (evt) => {
   Modal.hide();
 
   const formJson = Object.fromEntries(new FormData(form).entries());
+  // Which map the point is on - one laid over this one, or this map itself
+  const owner = form.dataset.owner || null;
   // An unchecked box sends nothing at all, which would look like "unchanged"
   formJson.pinned = document.querySelector("input#pinned").checked;
   formJson.home = document.querySelector("input#home").checked;
@@ -283,17 +295,36 @@ form.addEventListener("submit", (evt) => {
       undo: () => Point.patch(existing.id, prior),
       redo: () => Point.patch(existing.id, { ...formJson, id: undefined }),
     });
-  } else {
+  } else if (!owner) {
     History.expectCreate("create point");
   }
 
-  fetchJson(Point.endpoint(), { method: "POST", body: formJson })
+  // Undo deletes the id this answers with, so it must never be an older point merged into
+  fetchJson(Point.endpoint(), {
+    method: "POST",
+    body: { ...formJson, map: owner || map.key, merge: false },
+  })
+    .then((data) => {
+      // Undo for a new point waits to hear it broadcast on this map's channel,
+      // which one on an overlaid map never is - the response has its id instead
+      if (owner && !existing && data?.id) {
+        History.recordCreate("create point", {
+          id: data.id,
+          attrs: () => ({ ...formJson, id: undefined, connect_from_id: undefined, map: owner }),
+        });
+      }
+    })
     .catch((error) => {
       History.forgetCreate();
       console.error("[ERROR] Failed to save:", error);
       Toast.error(`Could not save that point. ${error.message}`);
 
-      // Put the form back with what was typed, rather than losing it
+      // Put the form back with what was typed, rather than losing it. Those
+      // numbers are in an overlaid map's own units, which the form would scale
+      // again, so one of those is left to the resync.
+      if (owner) {
+        return Point.resync();
+      }
       Point.form({
         ...formJson,
         tags: String(formJson.tags || "")

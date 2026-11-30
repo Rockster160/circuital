@@ -48,7 +48,6 @@ class CoordPoint < ApplicationRecord
 
   before_validation :apply_defaults
 
-
   after_create { |point| point.update!(after_create_attrs) if after_create_attrs.present? }
 
   enum :shape, {
@@ -107,6 +106,34 @@ class CoordPoint < ApplicationRecord
     line_froms.ids
   end
 
+  # Another point on exactly this spot of the same map, the oldest if there are several
+  def self.on_same_spot_as(point)
+    others = where(coord_map_id: point.coord_map_id, x: point.x, y: point.y, z: point.z)
+    others = others.where.not(id: point.id) if point.persisted?
+
+    others.order(:id).first
+  end
+
+  # Takes in another point dropped on this same spot, so one place stays one marker.
+  # A name or icon it brings wins, anything it leaves blank keeps this one's, and its
+  # lines come across. An unsaved point brings its lines as the connections it asked
+  # for; a saved one is deleted once everything has moved over.
+  def absorb!(other)
+    transaction do
+      update!(
+        name:   other.name.presence || name,
+        icon:   other.icon || icon,
+        notes:  [notes, other.notes].compact_blank.uniq.join("\n\n").presence,
+        tags:   tags | other.tags,
+        pinned: pinned || other.pinned,
+      )
+      other.joined_ids(:to).each { |other_id| join(to: other_id) }
+      other.joined_ids(:from).each { |other_id| join(from: other_id) }
+      self.home = other.wants_home unless other.wants_home.nil?
+      other.destroy! if other.persisted?
+    end
+  end
+
   # A point only needs the coordinates its map actually draws with
   def vertical_coordinate_present
     axis = coord_map&.vertical_axis || "z"
@@ -158,5 +185,31 @@ class CoordPoint < ApplicationRecord
     value = value.split(",") if value.is_a?(String)
 
     super(Array(value).map { |tag| tag.to_s.strip.downcase }.reject(&:blank?).uniq)
+  end
+
+  protected
+
+  def joined_ids(direction)
+    return (direction == :to ? line_to_ids : line_from_ids) if persisted?
+
+    Array(after_create_attrs[:"connect_#{direction}_id"]).compact_blank.map(&:to_i)
+  end
+
+  def wants_home
+    persisted? ? (home || nil) : after_create_attrs[:home]
+  end
+
+  private
+
+  # One line each way at most, and never from a point to itself
+  def join(to: nil, from: nil)
+    other_id = (to || from).to_i
+    return if other_id == id
+
+    if to
+      lines_from.find_or_create_by!(line_to_id: other_id)
+    else
+      lines_to.find_or_create_by!(line_from_id: other_id)
+    end
   end
 end

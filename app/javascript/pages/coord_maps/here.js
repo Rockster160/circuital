@@ -1,10 +1,8 @@
 import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
-import Overlay from "pages/coord_maps/overlay";
-
-// Names are compared however they were written
-const sameMap = (a, b) =>
-  !!a && !!b && String(a).toLowerCase().replace(/\W+/g, "-") === String(b).toLowerCase().replace(/\W+/g, "-");
+import Overlay, { sameMap } from "pages/coord_maps/overlay";
+import { heading, planeFacing, flatAngle } from "pages/coord_maps/bearing";
+import { detailPairs } from "pages/coord_maps/detail";
 
 // Where you are right now, and which way you are looking.
 //
@@ -63,15 +61,18 @@ export default class Here {
 
   // What the position has to be scaled by to land on this map
   static get factor() {
-    if (Here.onThisMap) {
-      return 1;
-    }
-    return Here.overlaid?.factor ?? null;
+    return Here.known ? Overlay.factorFor(Here.state.map) : null;
   }
 
   static onChange(callback) {
     Here.#callbacks.push(callback);
     return callback;
+  }
+
+  // Whatever else the sender says about you - what level you are, how much
+  // experience. Nothing here knows what any of it means.
+  static get details() {
+    return detailPairs(Here.state?.details);
   }
 
   // How long ago the position was set, in seconds. The stamp is unix
@@ -87,56 +88,26 @@ export default class Here {
   // A position on a map laid over this one is scaled the same way that map's
   // points are - the ground, never the height.
   static plane() {
-    const map = Map.instance;
     const factor = Here.factor;
     if (!Here.known || factor === null) {
       return null;
     }
-    const h = Here.state[map.horizontalAxis];
-    const v = Here.state[map.verticalAxis];
-    if (h == null || v == null) {
-      return null;
-    }
-    const scaled = (axis, value) => (axis === "y" ? value : value * factor);
 
-    return [scaled(map.horizontalAxis, h), scaled(map.verticalAxis, v)];
+    return Map.instance.planeFor(Here.state, factor);
   }
 
-  // Which way a yaw points. Bearings are measured from south turning towards
-  // west, the way the game writes them: 0 south, 90 west, 180 north, -90 east.
+  // Which way you are looking, in world space, in the plane on screen, and as
+  // the angle to turn the marker by
   static heading() {
-    const yaw = Here.state?.yaw;
-    if (yaw === null || yaw === undefined) {
-      return null;
-    }
-    const radians = (yaw * Math.PI) / 180;
-    // Rounded so a right angle comes out as a clean 1 or 0 rather than a
-    // speck of float dust, which would read as "facing very slightly east"
-    const clean = (value) => Math.round(value * 1e10) / 1e10 + 0;
-
-    return { x: clean(-Math.sin(radians)), y: 0, z: clean(Math.cos(radians)) };
+    return heading(Here.state?.yaw);
   }
 
-  // The way you are looking, flattened into the plane on screen
   static planeFacing() {
-    const map = Map.instance;
-    const heading = Here.heading();
-    if (!heading) {
-      return null;
-    }
-
-    const dh = heading[map.horizontalAxis] || 0;
-    const dv = (heading[map.verticalAxis] || 0) * map.verticalSign;
-
-    // Looking straight along the axis you are looking down: nothing to point
-    return dh === 0 && dv === 0 ? null : [dh, dv];
+    return planeFacing(Here.state?.yaw);
   }
 
-  // Which way the arrow points on screen, before the view itself is turned
   static flatAngle() {
-    const facing = Here.planeFacing();
-
-    return facing ? Math.atan2(facing[1], facing[0]) : null;
+    return flatAngle(Here.state?.yaw);
   }
 
   // Turn the whole map so the way you are looking runs up the screen
@@ -173,17 +144,6 @@ export default class Here {
 
     Map.recenter(place[0], place[1], Map.instance.zoom);
     return true;
-  }
-
-  // Whether a spot on the canvas is on the marker
-  static contains(sx, sy) {
-    const place = Here.plane();
-    if (!place || !Map.instance) {
-      return false;
-    }
-    const [x, y] = Map.instance.screen(place[0], place[1]);
-
-    return Math.hypot(sx - x, sy - y) <= 14;
   }
 
   // Measured on this map, so a position on an overlaid one is scaled first

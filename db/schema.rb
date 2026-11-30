@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_09_13_064105) do
+ActiveRecord::Schema[8.0].define(version: 2026_11_30_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -37,6 +37,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_13_064105) do
     t.bigint "home_point_id"
     t.bigint "world_id"
     t.float "scale", default: 1.0, null: false
+    t.json "settings", default: {}, null: false
     t.index ["friendly_url"], name: "index_coord_maps_on_friendly_url", unique: true
     t.index ["home_point_id"], name: "index_coord_maps_on_home_point_id"
     t.index ["world_id"], name: "index_coord_maps_on_world_id"
@@ -110,6 +111,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_09_13_064105) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "default_map_id"
+    t.json "here_details", default: {}, null: false
+    t.json "streaming", default: {}, null: false
     t.index ["default_map_id"], name: "index_worlds_on_default_map_id"
     t.index ["friendly_url"], name: "index_worlds_on_friendly_url", unique: true
   end

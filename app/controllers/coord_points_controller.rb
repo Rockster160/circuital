@@ -22,9 +22,19 @@ class CoordPointsController < ApplicationController
   end
 
   def create
-    @point = point_id ? find_point : map.coord_points.new
+    return update if point_id
 
-    @point.update!(point_params)
+    # Built before the attributes go on, so coordinates are read the way its map reads them
+    @point = map.coord_points.new
+    @point.assign_attributes(point_params)
+    same_spot = merge? && @point.valid? && CoordPoint.on_same_spot_as(@point)
+
+    if same_spot
+      same_spot.absorb!(@point)
+      @point = same_spot
+    else
+      @point.save!
+    end
 
     serialize
   end
@@ -60,6 +70,12 @@ class CoordPointsController < ApplicationController
 
   def point_id
     params[:id].presence
+  end
+
+  # A point posted onto exactly the spot of another becomes part of it. The map page
+  # opts out, since its undo deletes whichever point the create answered with.
+  def merge?
+    params[:merge].nil? || ActiveModel::Type::Boolean.new.cast(params[:merge])
   end
 
   def serialize

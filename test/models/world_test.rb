@@ -5,11 +5,13 @@
 #  id             :bigint           not null, primary key
 #  friendly_url   :text
 #  here_at        :datetime
+#  here_details   :json             not null
 #  here_x         :float
 #  here_y         :float
 #  here_yaw       :float
 #  here_z         :float
 #  name           :text
+#  streaming      :json             not null
 #  created_at     :datetime         not null
 #  updated_at     :datetime         not null
 #  default_map_id :bigint
@@ -88,5 +90,46 @@ class WorldTest < ActiveSupport::TestCase
 
     assert_equal :unknown_map, world.move_here(x: 3, z: 3, map: "nowhere")
     assert_equal 2.0, world.reload.here_x, "and nothing moved"
+  end
+
+  test "a Minecraft world gets its three dimensions, and filling in twice adds nothing" do
+    world = World.create!(name: "Fresh")
+    world.coord_maps.create!(name: "Nether", scale: 8)
+
+    world.add_minecraft_maps!
+    world.add_minecraft_maps!
+
+    assert_equal(
+      { "Nether" => 8.0, "Overworld" => 1.0, "End" => 1.0 },
+      world.coord_maps.order(:id).to_h { |map| [map.name, map.scale] },
+    )
+    assert_equal "Overworld", world.reload.default_map.name
+    assert_equal "fresh-overworld", world.map_named("overworld").friendly_url
+  end
+
+  test "the Overworld and Nether each start laid over the other, on a chunk grid" do
+    world = World.create!(name: "Layers")
+    world.add_minecraft_maps!
+
+    overworld, nether, the_end = %w[Overworld Nether End].map { |name| world.map_named(name) }
+    assert_equal ["layers-nether"], overworld.settings["overlays"]
+    assert_equal ["layers-overworld"], nether.settings["overlays"]
+    assert_equal [], the_end.settings["overlays"]
+    assert_equal "chunks", nether.settings["gridStep"]
+
+    # Settings someone has already given a map are theirs
+    nether.update!(settings: { "gridStep" => "decimal" })
+    world.add_minecraft_maps!
+    assert_equal({ "gridStep" => "decimal" }, nether.reload.settings)
+  end
+
+  test "mobs are streamed until somebody says otherwise, and nothing else is" do
+    world = World.create!(name: "Streams")
+    assert_equal({ mob: true, item: false, other: false }, world.streaming)
+
+    world.stream!("item" => "true", "mob" => false, "dragon" => true)
+
+    assert_equal({ mob: false, item: true, other: false }, world.reload.streaming)
+    assert_equal({ "item" => true, "mob" => false }, world[:streaming], "only what was changed")
   end
 end

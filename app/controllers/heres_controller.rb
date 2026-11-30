@@ -12,19 +12,12 @@ class HeresController < ApplicationController
   # Overwritten as often as anything cares to post it. The same handling as
   # the channel, so pushing over HTTP and streaming behave alike.
   def update
-    x, y, z = position
+    outcome = world.move_here(**HereReport.new(world, reported, on: addressed_map).position)
 
-    if x.nil?
+    if outcome == :nowhere
       return render json: { errors: ["needs a position, as coords or x/y/z"] },
                     status: :unprocessable_entity
     end
-
-    outcome = world.move_here(
-      x: x, y: y, z: z,
-      yaw: params[:yaw].presence&.to_f,
-      map: params[:map].presence || addressed_map&.name,
-      at: World.parse_time(params[:at]),
-    )
 
     if outcome == :unknown_map
       return render json: { errors: ["#{params[:map]} is not a map in #{world.name}"] },
@@ -42,12 +35,10 @@ class HeresController < ApplicationController
 
   private
 
-  def position
-    axes = (addressed_map || world.default_map)&.axes || "xyz"
-    parsed = Coordinates.parse(params[:coords], axes: axes) if params[:coords].present?
-    return parsed if parsed
-
-    [:x, :y, :z].map { |axis| params[axis].presence&.to_f }
+  # What the sender actually sent, and nothing Rails added to it - everything
+  # here that is not the position itself is kept and shown as metadata
+  def reported
+    request.request_parameters.merge(request.query_parameters)
   end
 
   def serialize

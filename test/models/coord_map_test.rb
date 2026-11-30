@@ -7,6 +7,7 @@
 #  friendly_url  :text
 #  name          :text
 #  scale         :float            default(1.0), not null
+#  settings      :json             not null
 #  created_at    :datetime         not null
 #  updated_at    :datetime         not null
 #  home_point_id :bigint

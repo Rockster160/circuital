@@ -2,6 +2,7 @@ import Point from "pages/coord_maps/point";
 import Map from "pages/coord_maps/map";
 import Modal from "components/modal";
 import Overlay from "pages/coord_maps/overlay";
+import describeAge from "pages/coord_maps/age";
 import { connectPoints, disconnectPoints, copyText } from "pages/coord_maps/actions";
 
 const COORD_FIELDS = ["x", "y", "z"];
@@ -70,6 +71,7 @@ function render(id) {
 
   renderTagSuggestions();
   renderReadout();
+  document.querySelector("#point-created").textContent = createdLabel(point);
   document.querySelector("#point-converted").textContent = convertedLabel(point);
 
   // A point has to exist before anything can be joined to it
@@ -80,10 +82,25 @@ function render(id) {
   renderConnections(point);
 }
 
-// Where this point falls on each map laid over this one
+// A grave's label only says how long ago, so the form gives the actual time
+function createdLabel(point) {
+  if (!point?.grave || !point.createdAt) {
+    return "";
+  }
+  const when = point.createdAt.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+  return `Died ${when} (${describeAge(point.age)})`;
+}
+
+// Where this point falls on each map laid over this one. One that is itself
+// on an overlaid map says so, and where it lands on this one.
 function convertedLabel(point) {
   if (!point) {
     return "";
+  }
+  if (point.overlay) {
+    const here = [point.x, point.z].filter((value) => value !== null && value !== undefined);
+    return `On the ${point.overlay.name} · ${Map.instance.name}: ${here.map(Math.round).join(", ")}`;
   }
 
   return Overlay.conversions()
@@ -126,7 +143,9 @@ function renderConnectionTargets(point) {
   }
 
   const taken = point.connections().map(({ other }) => other.id);
-  const options = Point.points
+  // Only points on the same map can be joined
+  const candidates = point.overlay ? Overlay.pointsOn(point.overlay.slug) : Point.points;
+  const options = candidates
     .filter((other) => other.id !== point.id && !taken.includes(other.id))
     .sort((a, b) => (a.name || "~").localeCompare(b.name || "~"));
 

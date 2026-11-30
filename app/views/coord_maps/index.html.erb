@@ -1,4 +1,5 @@
 <div class="container">
+  <%= link_to "Create New World", new_world_path, class: :btn %>
   <%= link_to "Create New Map", new_coord_map_path, class: :btn %>
 
   <% @worlds.each do |world| %>

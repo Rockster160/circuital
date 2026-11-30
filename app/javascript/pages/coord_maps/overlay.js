@@ -6,6 +6,10 @@ import Labels from "pages/coord_maps/labels";
 
 const COLOR_ALPHA = 0.45;
 
+// Names are compared however they were written
+export const sameMap = (a, b) =>
+  !!a && !!b && String(a).toLowerCase().replace(/\W+/g, "-") === String(b).toLowerCase().replace(/\W+/g, "-");
+
 // Other maps of this world, laid over this one.
 //
 // Each keeps a subscription of its own, so its points, lines, colours and
@@ -22,6 +26,19 @@ export default class Overlay {
     return Overlay.entries.length > 0;
   }
 
+  // What something on one of the world's maps has to be scaled by to land on
+  // this one - 1 if it is already on this map, the overlaid map's own factor
+  // if it is on one of those, and null if it cannot be shown here at all.
+  // Saying nothing means this map, since that is the only one being looked at.
+  static factorFor(name) {
+    const here = Map.instance;
+    if (!name || sameMap(name, here?.name)) {
+      return 1;
+    }
+
+    return Overlay.entries.find((entry) => sameMap(name, entry.name))?.factor ?? null;
+  }
+
   static showing(slug) {
     return Overlay.entries.some((entry) => entry.slug === slug);
   }
@@ -35,18 +52,24 @@ export default class Overlay {
     (Settings.get("overlays") || []).forEach((slug) => Overlay.add(slug));
   }
 
+  // Switched by hand, which is the only thing that counts as this map's own choice
   static toggle(slug) {
+    Settings.set("overlaysChosen", true);
     Overlay.showing(slug) ? Overlay.remove(slug) : Overlay.add(slug);
   }
 
   static add(slug) {
-    if (!slug || Overlay.showing(slug)) {
+    // A map is never laid over itself
+    if (!slug || Overlay.showing(slug) || slug === Map.instance?.key) {
       return;
     }
     const entry = { slug, name: slug, factor: 1, points: [] };
 
+    // Told apart from the page's own subscription to the same map. Swapping
+    // maps drops one and opens the other in the same moment, and the server
+    // ignores a subscription it thinks it already has.
     entry.subscription = consumer.subscriptions.create(
-      { channel: "MapChannel", coord_map_id: slug },
+      { channel: "MapChannel", coord_map_id: slug, underneath: true },
       { received: (data) => Overlay.receive(entry, data) },
     );
 
@@ -63,6 +86,13 @@ export default class Overlay {
     Overlay.entries[index].subscription?.unsubscribe();
     Overlay.entries.splice(index, 1);
     Overlay.settle();
+  }
+
+  // Stops listening without touching what is saved, for when the page moves
+  // to another map and the one it is leaving should keep its own list
+  static drop() {
+    Overlay.entries.forEach((entry) => entry.subscription?.unsubscribe());
+    Overlay.entries = [];
   }
 
   static clear() {
@@ -83,11 +113,55 @@ export default class Overlay {
         y: attrs.y,
         z: convert(attrs.z, entry.factor),
       });
-      point.overlay = { name: entry.name, original: [attrs.x, attrs.y, attrs.z] };
+      point.overlay = {
+        name: entry.name,
+        slug: entry.slug,
+        factor: entry.factor,
+        original: [attrs.x, attrs.y, attrs.z],
+      };
       return point;
     });
 
     Overlay.notify();
+  }
+
+  static findPoint(id) {
+    for (const entry of Overlay.entries) {
+      const point = entry.points.find((other) => other.id === Number(id));
+      if (point) {
+        return point;
+      }
+    }
+    return null;
+  }
+
+  static points() {
+    return Overlay.entries.flatMap((entry) => entry.points);
+  }
+
+  static pointsOn(slug) {
+    return Overlay.entries.find((entry) => entry.slug === slug)?.points || [];
+  }
+
+  // This map's own points are drawn on top, so they are asked first and this is
+  // only what is left underneath them
+  static pointAt(h, v) {
+    const hits = Overlay.points().filter((point) => {
+      const { h1, h2, v1, v2 } = point.outerBounds();
+      return h >= h1 && h <= h2 && v >= v1 && v <= v2;
+    });
+
+    return hits.sort((a, b) => a.stackOrder() - b.stackOrder()).pop() || null;
+  }
+
+  // One being dragged out of an overlaid point belongs on that point's map, and
+  // has no position of its own there until it is saved
+  static addPoint(data) {
+    const entry = Overlay.entries.find((other) => other.slug === data.overlay.slug);
+    const point = new Point(data);
+    point.overlay = { ...data.overlay, original: [null, null, null] };
+    entry?.points.push(point);
+    return point;
   }
 
   // A coordinate on this map, in the numbers one of the overlaid maps uses

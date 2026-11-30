@@ -84,6 +84,14 @@ export default class History {
     History.recordCreate(pending.label, point);
   }
 
+  // Every entry acts on the map it was made on, so moving to another starts over
+  static clear() {
+    History.#undos = [];
+    History.#redos = [];
+    History.#pending = null;
+    History.#notify();
+  }
+
   static undo() {
     const entry = History.#undos.pop();
     if (!entry) {

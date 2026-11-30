@@ -14,15 +14,27 @@ class HereChannel < ApplicationCable::Channel
     unknown_map: ->(world, data) { "#{data["map"]} is not a map in #{world.name}" },
   }.freeze
 
+  # Which kinds of entity are wanted rides along with every position, so a
+  # sender that missed being told is put right by the next one it pushes
   def self.broadcast(world)
-    ActionCable.server.broadcast(stream_name(world.friendly_url), { here: world.here })
+    ActionCable.server.broadcast(
+      stream_name(world.friendly_url),
+      { here: world.here, streaming: world.streaming },
+    )
+  end
+
+  # On its own, so that nothing listening takes it for a position: a sender
+  # would read one as the answer to whatever it last pushed
+  def self.broadcast_streaming(world)
+    ActionCable.server.broadcast(stream_name(world.friendly_url), { streaming: world.streaming })
   end
 
   def subscribed
     stream_from HereChannel.stream_name(params[:world])
 
-    # So a fresh connection knows where things stand
-    transmit({ here: world.here })
+    # So a fresh connection knows where things stand, and what to send
+    world = load_world
+    transmit({ here: world.here, streaming: world.streaming })
   end
 
   # Pushed as often as anything likes. Every one is answered with a broadcast
@@ -32,7 +44,8 @@ class HereChannel < ApplicationCable::Channel
   # Anything wrong with the push goes back to whoever sent it, and to nobody
   # else, so the broadcast stays nothing but the position.
   def push(data)
-    outcome = world.move_here(**position(data))
+    world = load_world
+    outcome = world.move_here(**HereReport.new(world, data).position)
     complaint = PROBLEMS[outcome]
 
     transmit({ error: complaint.call(world, data) }) if complaint
@@ -42,22 +55,13 @@ class HereChannel < ApplicationCable::Channel
 
   private
 
-  def world
-    @world ||= World.find_by!(friendly_url: params[:world])
-  end
-
-  def position(data)
-    axes = world.default_map&.axes || "xyz"
-    parsed = Coordinates.parse(data["coords"], axes: axes) if data["coords"].present?
-    x, y, z = parsed || [data["x"], data["y"], data["z"]].map { |value| value&.to_f }
-
-    {
-      x: x,
-      y: y,
-      z: z,
-      yaw: data["yaw"]&.to_f,
-      map: data["map"],
-      at: World.parse_time(data["at"]),
-    }
+  # A record of its own for every message.
+  #
+  # Messages on one connection are handled at the same time, and two of them
+  # sharing one record would race each other reloading and writing it - which
+  # is exactly the ordering the stamps are here to settle. The row lock only
+  # settles what the database does; this settles what we hold in memory.
+  def load_world
+    World.find_by!(friendly_url: params[:world])
   end
 end

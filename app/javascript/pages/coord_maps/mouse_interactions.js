@@ -5,7 +5,6 @@ import Toast from "components/toast";
 import { connectPoints, disconnectPoints } from "pages/coord_maps/actions";
 import { compassContains } from "pages/coord_maps/compass";
 import Settings from "pages/coord_maps/settings";
-import Here from "pages/coord_maps/here";
 
 let map = null;
 let mouse = null;
@@ -58,7 +57,7 @@ export function addMapListeners(newMap) {
     // Taking the map somewhere yourself means you no longer want it following
     if (Settings.get("followHerePan")) {
       Settings.set("followHerePan", false);
-      Toast.info("No longer following where you are - click the marker to pick it back up");
+      Toast.info("No longer following where you are - press Space to pick it back up");
     }
 
     // A drag is felt in canvas directions, which are not the map's own once it
@@ -103,18 +102,6 @@ document.addEventListener("mousedown", (evt) => {
   mouse = new Mouse(evt, map);
   map.mouse = mouse;
 
-  // Clicking where you are picks the map up again and follows along
-  if (mouse.left && !map.measuring) {
-    const canvas = map.canvasPointer(evt);
-    if (Here.contains(canvas.sx, canvas.sy)) {
-      Here.centre();
-      Toast.info("Following where you are again");
-      map.mouse = null;
-      mouse = null;
-      return;
-    }
-  }
-
   // The tape measure takes over the left button while it is armed
   if (map.measuring && mouse.left) {
     map.measure = { from: { h: mouse.h, v: mouse.v }, to: { h: mouse.h, v: mouse.v } };
@@ -129,7 +116,7 @@ document.addEventListener("mousedown", (evt) => {
   }
 
   // Remember where the point started so an accidental drag can be undone
-  mouse.origin = { id: point.id, x: point.x, y: point.y, z: point.z };
+  mouse.origin = { id: point.id, ...point.sourceCoords() };
 
   // Set mouse coords so dragged line is centered on point
   mouse.h = point.h;
@@ -230,11 +217,13 @@ document.addEventListener("mousemove", (evt) => {
   }
 });
 
+// Both ends are in the numbers of the map the point belongs to, so undoing a
+// move of an overlaid point puts it back where it was on its own map
 function recordMove(point, origin) {
-  if (!origin || (origin.x === point.x && origin.y === point.y && origin.z === point.z)) {
+  const moved = point.sourceCoords();
+  if (!origin || (origin.x === moved.x && origin.y === moved.y && origin.z === moved.z)) {
     return;
   }
-  const moved = { x: point.x, y: point.y, z: point.z };
 
   History.record({
     label: `move ${point.name || "point"}`,

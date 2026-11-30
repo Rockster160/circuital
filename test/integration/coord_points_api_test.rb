@@ -41,9 +41,56 @@ class CoordPointsApiTest < ActionDispatch::IntegrationTest
       post coord_map_coord_points_path(@map), params: { coords:, name: "Paste #{index}" }, as: :json
 
       assert_response :success, coords
-      point = @map.coord_points.find_by(name: "Paste #{index}")
-      assert_equal [410, 74, -2558], [point.x, point.y, point.z].map(&:to_i), coords
+      assert_equal [410, 74, -2558], body.values_at("x", "y", "z").map(&:to_i), coords
     end
+  end
+
+  test "a point dropped on exactly the spot of another becomes part of it" do
+    @mine = @map.coord_points.create!(x: 0, y: 12, z: 0, name: "Mine")
+    @home.update!(tags: ["base"], notes: "chests")
+    post coord_map_coord_points_path(@map),
+         params: {
+           coords:          "100 70 -200",
+           name:            "Home Portal",
+           tags:            ["portal"],
+           notes:           "lit",
+           color:           "#cccccc",
+           connect_from_id: @mine.id,
+         },
+         as: :json
+
+    assert_response :success
+    assert_equal @home.id, body["id"]
+    assert_equal 2, @map.coord_points.count
+    @home.reload
+    assert_equal "Home Portal", @home.name, "a name it brings wins"
+    assert_equal "#ff0000", @home.color, "a colour every pin sends does not"
+    assert_equal ["base", "portal"], @home.tags
+    assert_equal "chests\n\nlit", @home.notes
+    assert_equal [@mine.id], @home.line_from_ids
+
+    # Unnamed and joined from itself, as /path at the same spot twice sends it
+    post coord_map_coord_points_path(@map),
+         params: { coords: "100 70 -200", name: "", connect_from_id: @home.id },
+         as: :json
+
+    assert_equal @home.id, body["id"]
+    assert_equal "Home Portal", @home.reload.name, "a blank name keeps the one there"
+    assert_equal [@mine.id], @home.line_from_ids, "no line from a point to itself"
+    assert_equal 2, @map.coord_points.count
+  end
+
+  test "a point a block away, or asked to stay apart, is a point of its own" do
+    post coord_map_coord_points_path(@map), params: { coords: "100 71 -200", name: "Above" }, as: :json
+    assert_not_equal @home.id, body["id"]
+
+    post coord_map_coord_points_path(@map),
+         params: { coords: "100 70 -200", name: "Grave", merge: false },
+         as: :json
+    assert_not_equal @home.id, body["id"]
+    assert_equal "Home", @home.reload.name
+
+    assert_equal 3, @map.coord_points.count
   end
 
   test "notes can be left on a point and read back" do
@@ -136,6 +183,26 @@ class CoordPointsApiTest < ActionDispatch::IntegrationTest
     point = flat.coord_points.sole
     assert_equal [10, 20], [point.x, point.y].map(&:to_i)
     assert_nil point.z
+  end
+
+  test "a world's address changes a point on any of its maps, and adds one to the map named" do
+    world = @map.world
+    nether = world.coord_maps.create!(name: "Nether", scale: 8)
+    portal = nether.coord_points.create!(x: 10, y: 70, z: 20, name: "Portal")
+
+    assert_broadcasts MapChannel.broadcasting_for("map_#{nether.friendly_url}"), 1 do
+      patch coord_map_coord_point_path(world, portal), params: { x: 12, name: "Hub" }, as: :json
+    end
+    assert_equal [12.0, "Hub"], [portal.reload.x, portal.name]
+
+    post coord_map_coord_points_path(world),
+         params: { coords: "40 70 20", name: "Fortress", map: nether.friendly_url,
+                   connect_from_id: portal.id },
+         as: :json
+
+    fortress = nether.coord_points.find_by!(name: "Fortress")
+    assert_equal [fortress.id], portal.reload.line_to_ids
+    assert_nil @map.coord_points.find_by(name: "Fortress")
   end
 
   private

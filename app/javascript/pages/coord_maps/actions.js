@@ -4,6 +4,8 @@ import History from "pages/coord_maps/history";
 import Map from "pages/coord_maps/map";
 import Toast from "components/toast";
 
+const ownerOf = (point) => point.overlay?.slug || null;
+
 // Undoing a delete re-creates the point, so it comes back with a new id and
 // without whatever connections it used to have.
 export function destroyPoint(id) {
@@ -18,6 +20,11 @@ export function destroyPoint(id) {
 
 export function connectPoints(from, to) {
   if (!from || !to || from.id === to.id) {
+    return;
+  }
+  // A line is drawn within one map, so it can only join two points on it
+  if (ownerOf(from) !== ownerOf(to)) {
+    Toast.error("Points on different maps can't be connected");
     return;
   }
 
