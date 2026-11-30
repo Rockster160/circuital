@@ -528,13 +528,13 @@ export default class Map {
   // Decimal steps read naturally; chunk steps double, so every line lands on a
   // Minecraft chunk boundary and every sixteenth on a region.
   spacing() {
+    if (Settings.get("gridStep") === "chunks") {
+      return this.chunkSpacing();
+    }
+
     const target = this.widthFx / 10;
     if (target <= 0 || !isFinite(target)) {
       return 1;
-    }
-
-    if (Settings.get("gridStep") === "chunks") {
-      return Math.max(1, 2 ** Math.floor(Math.log2(target)));
     }
 
     const exp = Math.floor(Math.log10(target));
@@ -542,6 +542,31 @@ export default class Map {
     return (
       [10, 5, 1].map((base) => base * 10 ** exp).find((base) => base <= target) || 1
     );
+  }
+
+  // The chunk grid's spacing, whichever grid is showing, since the zoom level
+  // is counted in it
+  chunkSpacing() {
+    const target = this.widthFx / 10;
+    if (target <= 0 || !isFinite(target)) {
+      return 1;
+    }
+    return Math.max(1, 2 ** Math.floor(Math.log2(target)));
+  }
+
+  // 1 where the grid draws every chunk boundary and nothing else, doubling each
+  // time a dashed line appears between them and halving each time every other
+  // one is left out
+  get zoomLevel() {
+    return CHUNK / this.chunkSpacing();
+  }
+
+  // The closest a level goes, where its squares are as big as they get before
+  // the next level splits them. A hair short of the edge itself, so rounding
+  // cannot tip it over into the next one.
+  zoomFor(level) {
+    const spacing = CHUNK / level;
+    return this.width / (10 * spacing * 1.001);
   }
 
   // Drawn straight onto the canvas rather than through the turned context, so
@@ -587,9 +612,74 @@ export default class Map {
     ctx.lineWidth = 2;
     lines.filter(({ value }) => value === 0).forEach(({ segment }) => this.drawLine(...segment));
 
+    if (chunks && div > CHUNK) {
+      this.drawSkippedChunks(lines, vp, div, colors);
+    }
+
     if (Settings.get("gridLabels")) {
       this.drawGridLabels(lines, colors);
     }
+  }
+
+  // Zoomed out past one line per chunk, the chunk boundaries left out are
+  // ticked along the lines that are drawn, the way a ruler marks what it does
+  // not number. Each tick points the way its boundary would run. Too close
+  // together to tell apart and they are left off, since the level then says it.
+  drawSkippedChunks(lines, vp, div, colors) {
+    const apart = CHUNK * this.zoom;
+    if (apart < 5) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const [ox, oy] = this.screenAt(0, 0);
+    const across = (h, p) => {
+      const [x, y] = this.screenAt(h, p);
+      const length = Math.hypot(x - ox, y - oy) || 1;
+      return [(x - ox) / length, (y - oy) / length];
+    };
+    // A tick on a vertical line marks a boundary running across it, the way h
+    // grows, and a tick on a horizontal line one running the way p grows
+    const runs = { vertical: across(1, 0), horizontal: across(0, 1) };
+    const reach = Math.min(4, apart / 3);
+    const margin = 8;
+    const onScreen = ([x, y]) =>
+      x > -margin && y > -margin && x < this.width + margin && y < this.height + margin;
+
+    ctx.save();
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+
+    const tick = (h, p, [dx, dy]) => {
+      const at = this.screenAt(h, p);
+      if (!onScreen(at)) {
+        return;
+      }
+      ctx.moveTo(at[0] - dx * reach, at[1] - dy * reach);
+      ctx.lineTo(at[0] + dx * reach, at[1] + dy * reach);
+    };
+
+    lines.forEach(({ value, vertical }) => {
+      if (vertical) {
+        for (let p = Math.ceil(vp.v1 / CHUNK) * CHUNK; p <= vp.v2; p += CHUNK) {
+          if (p % div !== 0) {
+            tick(value, p, runs.vertical);
+          }
+        }
+        return;
+      }
+      const p = this.project(value);
+      for (let h = Math.ceil(vp.x1 / CHUNK) * CHUNK; h <= vp.x2; h += CHUNK) {
+        if (h % div !== 0) {
+          tick(h, p, runs.horizontal);
+        }
+      }
+    });
+
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Coordinates written where each line comes onto the screen, so a position

@@ -144,12 +144,14 @@ class World < ApplicationRecord
     STREAMING.to_h { |kind, wanted| [kind, super().fetch(kind.to_s, wanted)] }
   end
 
-  # Only the kinds it names, and only as true or false
+  # Only the kinds it names, and only as true or false. Under a row lock, since two
+  # boxes ticked in quick succession are two requests, and each would otherwise write
+  # back what it read before the other landed.
   def stream!(changes)
     changes = changes.to_h.stringify_keys.slice(*STREAMING.keys.map(&:to_s))
     cast = changes.transform_values { |value| ActiveModel::Type::Boolean.new.cast(value) == true }
 
-    update!(streaming: self[:streaming].merge(cast))
+    with_lock { update!(streaming: self[:streaming].merge(cast)) }
   end
 
   def here=(attrs)

@@ -36,6 +36,8 @@ const DEFAULTS = {
   showItems: true,
   showOther: true,
   entityRange: null,
+  entityBelow: null,
+  entityAbove: null,
   gridLabels: true,
   gridStep: "decimal",
   pointOrder: "name",

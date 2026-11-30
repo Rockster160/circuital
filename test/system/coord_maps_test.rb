@@ -281,6 +281,22 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_no_selector "#shape-list .point-row.off"
   end
 
+  test "the zoom level counts in chunks, and clicking it goes back to 1x" do
+    visit coord_map_path(@map)
+    wait_for_points
+    select "Chunks — 16, 32, 64, 512…", from: "setting-grid-step"
+
+    find("#zoom-level").click
+    assert_selector "#zoom-level", text: "1×"
+    assert_equal 16, page.evaluate_script("window.map.gridSpacing")
+
+    page.execute_script("window.map.setZoom(window.map.zoom / 4)")
+    assert_selector "#zoom-level", text: "1/4×"
+    assert_equal 64, page.evaluate_script("window.map.gridSpacing")
+    assert_match(/3 between are ticked/, find("#zoom-level")["title"])
+    assert_empty console_errors
+  end
+
   test "the points index lists, filters and jumps" do
     visit coord_map_path(@map)
     find(".map-tool[data-panel='#map-index']").click
@@ -1608,6 +1624,34 @@ class CoordMapsTest < ApplicationSystemTestCase
 
     fill_in "entity-search", with: "item"
     within("#entity-list") { assert_selector ".point-name", text: "Diamond ×3" }
+    assert_empty console_errors
+  end
+
+  test "entities can be kept to heights near yours, and follow you up and down" do
+    visit coord_map_path(@map)
+    wait_for_points
+    page.execute_script("window.Here.adopt({ x: 0, y: 64, z: 0, map: 'Test World' })")
+    push_entities([
+      { uuid: "aaa", name: "Deep", x: 1, y: 20, z: 1 },
+      { uuid: "bbb", name: "Level", x: 2, y: 64, z: 2 },
+      { uuid: "ccc", name: "Over", x: 3, y: 70, z: 3 },
+    ])
+
+    find(".map-tool[data-panel='#map-entities']").click
+    fill_in "entity-below", with: "0"
+    fill_in "entity-above", with: "5"
+    within("#entity-list") do
+      assert_selector ".point-name", text: "Level"
+      assert_no_selector ".point-name", text: "Over"
+      assert_no_selector ".point-name", text: "Deep"
+    end
+    assert_text "2 out of reach (0 below to 5 above)"
+
+    page.execute_script("window.Here.adopt({ x: 0, y: 68, z: 0, map: 'Test World' })")
+    within("#entity-list") do
+      assert_selector ".point-name", text: "Over"
+      assert_no_selector ".point-name", text: "Level"
+    end
     assert_empty console_errors
   end
 

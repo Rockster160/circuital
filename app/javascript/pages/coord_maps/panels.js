@@ -61,6 +61,7 @@ export function initPanels(instance) {
   bindOverlay();
   bindHere();
   bindEntities();
+  bindZoomLevel();
 }
 
 export function togglePanel(selector) {
@@ -96,7 +97,14 @@ export function toggleMeasure(map) {
 // is, so a gap on the grid can be read as a number of blocks.
 export function updateScale(map) {
   const span = map.viewSpan();
-  const summary = `${map.gridSpacing}|${Math.round(span.width)}|${Math.round(span.height)}`;
+  const level = map.zoomLevel;
+  const summary = [
+    map.gridSpacing,
+    level,
+    Settings.get("gridStep"),
+    Math.round(span.width),
+    Math.round(span.height),
+  ].join("|");
   if (summary === lastScale) {
     return;
   }
@@ -110,6 +118,49 @@ export function updateScale(map) {
     ).toLocaleString()} blocks`;
   document.querySelector(".scale-bar").style.width =
     `${Math.min(160, Math.max(24, Math.round(map.gridSpacing * map.zoom)))}px`;
+
+  const zoom = document.querySelector("#zoom-level");
+  zoom.textContent = describeZoom(level);
+  zoom.title = `${zoomMeaning(level)}${level === 1 ? "" : ". Click for 1×"}`;
+}
+
+// Counted in chunks: 1× is one line per chunk, 2× splits each one, ¼× draws
+// every fourth
+function describeZoom(level) {
+  return level >= 1 ? `${level}×` : `1/${Math.round(1 / level)}×`;
+}
+
+// What the chunk grid shows at this level. On another grid the level still
+// counts in chunks, so it says so rather than describing lines that are not there.
+function zoomMeaning(level) {
+  const chunks = Settings.get("gridStep") === "chunks";
+  const grid = chunks ? "" : " on the chunk grid";
+  if (level === 1) {
+    return `Every chunk boundary, and nothing in between${grid}`;
+  }
+  if (level > 1) {
+    return `Every chunk boundary, split every ${16 / level} blocks${grid}`;
+  }
+  const every = Math.round(1 / level);
+  const skipped = every === 2 ? "the one between is" : `the ${every - 1} between are`;
+  return chunks
+    ? `Every ${ordinal(every)} chunk boundary; ${skipped} ticked along the lines`
+    : `Every ${ordinal(every)} chunk boundary${grid}`;
+}
+
+function ordinal(number) {
+  const tens = number % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[number % 10] || "th";
+  return `${number}${suffix}`;
+}
+
+// Back to one line per chunk, as big as the chunks get before they split, staying
+// where you are looking
+function bindZoomLevel() {
+  document.querySelector("#zoom-level").addEventListener("click", () => {
+    const [h, v] = Map.instance.centre();
+    Map.recenter(h, v, Map.instance.zoomFor(1));
+  });
 }
 
 // The panels borrow the map's own colours so a light map does not sit behind
@@ -388,8 +439,17 @@ function bindEntities() {
     Settings.set("entityRange", value > 0 ? value : null);
   });
 
+  // Blank is no limit; zero is a limit of nothing on that side
+  [["#entity-below", "entityBelow"], ["#entity-above", "entityAbove"]].forEach(([selector, key]) => {
+    const input = document.querySelector(selector);
+    input.addEventListener("input", () => {
+      const value = input.value.trim() === "" ? null : Number(input.value);
+      Settings.set(key, value !== null && value >= 0 ? value : null);
+    });
+  });
+
   // Moving changes what is in reach, even with no new list to say so
-  Here.onChange(() => (Entities.range || Entities.lookingByDistance) && renderEntities());
+  Here.onChange(() => (Entities.limited || Entities.lookingByDistance) && renderEntities());
 
   Entities.onChange(renderEntities);
   bindEntityKinds();
@@ -444,6 +504,8 @@ function showEntityPanel() {
   }
 
   button.classList.toggle("off", !Entities.listening);
+  // Heights only mean something on a map that has them
+  document.querySelector("#entity-height").classList.toggle("hidden", !Map.instance?.hasElevation);
   document.querySelector("#entity-search").classList.toggle("hidden", !Entities.listening);
 }
 
@@ -498,10 +560,10 @@ function renderEntityNote() {
   const far = Entities.outOfRange;
   const missing = Entities.list.filter((entity) => Entities.streamed(entity)).length - count - far;
   const elsewhere = missing > 0 ? `, ${missing} on maps not shown here` : "";
-  const reach = !Entities.range
+  const reach = !Entities.limited
     ? ""
     : Here.known
-      ? `, ${far} further than ${Entities.range} blocks away`
+      ? `, ${far} out of reach (${describeReach()})`
       : ", with no position to measure the distance from";
   // Still listed when they are turned off - the switch is about the map, and
   // a list you cannot see is no way to find out what is out there
@@ -509,6 +571,24 @@ function renderEntityNote() {
   const drawn = hidden === 0 ? "" : `, ${hidden} hidden on the map`;
 
   note.textContent = `${count} being streamed${reach}${elsewhere}, ${describeAge(Entities.age)}${drawn}.`;
+}
+
+// The limits in force, as short as they still read: "32 blocks across, 8
+// below to 4 above"
+function describeReach() {
+  const { below, above } = Entities.height;
+  const height = (
+    below !== null && above !== null
+      ? `${below} below to ${above} above`
+      : below !== null
+        ? `${below} below`
+        : above !== null
+          ? `${above} above`
+          : null
+  );
+  return [Entities.range ? `${Entities.range} blocks across` : null, height]
+    .filter(Boolean)
+    .join(", ");
 }
 
 function entityRow(entity) {
@@ -665,10 +745,13 @@ function syncSettingsInputs() {
   set("#setting-coords", "checked", values.coords);
   set("#setting-edges", "checked", values.edgeMarkers);
   set("#setting-compass", "checked", values.compass);
-  // Not while it is being typed into, which would fight the cursor
-  if (document.activeElement !== document.querySelector("#entity-range")) {
-    set("#entity-range", "value", values.entityRange ?? "");
-  }
+  // Not while they are being typed into, which would fight the cursor
+  [["#entity-range", values.entityRange], ["#entity-below", values.entityBelow],
+    ["#entity-above", values.entityAbove]].forEach(([selector, value]) => {
+    if (document.activeElement !== document.querySelector(selector)) {
+      set(selector, "value", value ?? "");
+    }
+  });
   set("#setting-follow-dimension", "checked", values.followDimension);
   set("#setting-follow-here", "checked", values.followHere);
   set("#setting-follow-here-pan", "checked", values.followHerePan);

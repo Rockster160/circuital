@@ -36,6 +36,7 @@
       <button type="button" class="map-tool" id="undo-btn" title="Undo (ctrl+z)">&#8630;</button>
       <button type="button" class="map-tool" id="redo-btn" title="Redo (ctrl+shift+z)">&#8631;</button>
     </span>
+    <button type="button" class="map-tool zoom-level" id="zoom-level">&mdash;</button>
 
     <div class="map-readout hidden" id="here-readout">
       <button type="button" class="readout-coords" id="readout-coords" title="Centre on where you are"></button>
@@ -102,6 +103,13 @@
       <label for="entity-range">Only within</label>
       <input type="number" id="entity-range" class="form-control" min="1" step="1" placeholder="any">
       <span>blocks of you</span>
+    </div>
+    <div class="entity-range" id="entity-height">
+      <label for="entity-below">From</label>
+      <input type="number" id="entity-below" class="form-control" min="0" step="1" placeholder="any" title="Blocks below you; 0 for nothing below">
+      <span>below to</span>
+      <input type="number" id="entity-above" class="form-control" min="0" step="1" placeholder="any" title="Blocks above you; 0 for nothing above">
+      <label for="entity-above">above you</label>
     </div>
 
     <input type="search" id="entity-search" class="form-control" placeholder="Name, type or job &mdash; hostile&lt;10, slime">

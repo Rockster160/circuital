@@ -15,7 +15,7 @@ class StreamingController < ApplicationController
   end
 
   def update
-    world.stream!(params.permit(*World::STREAMING.keys))
+    world.stream!(params.slice(*World::STREAMING.keys).permit!)
     HereChannel.broadcast_streaming(world)
 
     render json: { streaming: world.streaming }

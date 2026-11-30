@@ -117,6 +117,11 @@ body[data-map-contrast="light"] {
 /* Where you are and whatever else is being said about you, alongside the
    tools rather than out on the map, since it is about you and not about any
    one place on it */
+.zoom-level {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
 .map-readout {
   display: flex;
   align-items: center;
@@ -361,6 +366,10 @@ body[data-map-contrast="light"] {
   input {
     width: 80px;
     margin: 0;
+  }
+
+  &#entity-height input {
+    width: 64px;
   }
 }
 

@@ -29,7 +29,14 @@ whatever a browser has never chosen for that map, and anything it has chosen
 still wins.
 
 A chunk grid keeps its lines on chunk boundaries, solid. Zoomed in past a chunk,
-the lines it adds in between to count blocks by are dashed.
+the lines it adds in between to count blocks by are dashed. Zoomed out, it draws
+every second, fourth or eighth boundary, and ticks the ones it leaves out along
+the lines it does draw, like the marks on a ruler.
+
+The zoom level in the toolbar counts in chunks. **1×** is one line per chunk
+and nothing in between; 2× splits each chunk with a dashed line, and ¼× draws
+every fourth boundary. Clicking it goes to the closest 1× gets, with the chunks
+as big as they go before they split, without moving the view.
 
 A world's maps sit side by side at the left of the toolbar. A name swaps the
 page over to that map in place, without leaving it; between two maps laid over
@@ -320,7 +327,12 @@ first place. **Show** is this page's, and only decides what is drawn on the
 map. Streamed ones stay in the list either way, since a list you cannot see is
 no way to find out what is out there. Below it,
 **Only within** keeps the list and the map to whatever is that many blocks of
-you across the ground, drawn as a ring around you.
+you across the ground, drawn as a ring around you. **From … below to … above
+you** does the same for height, measured from yours as you move: blank is no
+limit on that side and 0 is nothing on that side, so 0 and 0 is your own level
+and 0 below with any above is only what is over your head. Something on
+another map, or with no height, is never within it. Maps without heights do not
+show it.
 
 ### Pushing a point at a world
 

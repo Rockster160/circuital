@@ -196,7 +196,7 @@ export default class Entities {
       return [];
     }
     return Entities.list.filter((entity) =>
-      Entities.streamed(entity) && Entities.place(entity) && Entities.withinRange(entity));
+      Entities.streamed(entity) && Entities.place(entity) && Entities.inReach(entity));
   }
 
   // A list sent before a kind was turned off still has some of it in, and
@@ -205,13 +205,55 @@ export default class Entities {
     return Entities.streams(Entities.kindOf(entity));
   }
 
-  // Ones that would be shown but for being too far from you
+  // Ones that would be shown but for being too far from you, across the
+  // ground or up and down
   static get outOfRange() {
-    if (!Entities.fresh || !Entities.range) {
+    if (!Entities.fresh || !Entities.limited) {
       return 0;
     }
     return Entities.list.filter((entity) =>
-      Entities.streamed(entity) && Entities.place(entity) && !Entities.withinRange(entity)).length;
+      Entities.streamed(entity) && Entities.place(entity) && !Entities.inReach(entity)).length;
+  }
+
+  // Any limit on how far from you something may be
+  static get limited() {
+    const { below, above } = Entities.height;
+    return !!Entities.range || below !== null || above !== null;
+  }
+
+  static inReach(entity) {
+    return Entities.withinRange(entity) && Entities.withinHeight(entity);
+  }
+
+  // How far below and above you something may be and still be shown, in
+  // blocks; null on either side for no limit. Zero is a limit: nothing below
+  // you at all. Only a map with heights has any.
+  static get height() {
+    if (!Map.instance?.hasElevation) {
+      return { below: null, above: null };
+    }
+    const limit = (key) => {
+      const value = Settings.get(key);
+      return value === null || value === "" || !(Number(value) >= 0) ? null : Number(value);
+    };
+    return { below: limit("entityBelow"), above: limit("entityAbove") };
+  }
+
+  // Measured from your height, so with no height to measure from there is no
+  // limit to apply. Something on another map is at no height of yours, and
+  // something whose height nobody sent cannot be said to be within it.
+  static withinHeight(entity) {
+    const { below, above } = Entities.height;
+    const here = Here.state;
+    if ((below === null && above === null) || !Here.known || here?.y == null) {
+      return true;
+    }
+    if (entity.y == null || (entity.map && here.map && !sameMap(entity.map, here.map))) {
+      return false;
+    }
+
+    const rise = Math.floor(entity.y) - Math.floor(here.y);
+    return (below === null || rise >= -below) && (above === null || rise <= above);
   }
 
   // How far from you anything may be and still be shown, in blocks; null for
