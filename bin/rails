@@ -1,4 +1,6 @@
 #!/usr/bin/env ruby
 APP_PATH = File.expand_path("../config/application", __dir__)
 require_relative "../config/boot"
+require_relative "../lib/background_server"
+BackgroundServer.explain_if_running!(ARGV)
 require "rails/commands"

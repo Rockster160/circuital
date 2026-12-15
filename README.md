@@ -443,9 +443,22 @@ is not there.
 
 ## Running it
 
+The map server runs in the background on http://localhost:2472, started at login by a launch
+agent and started again if it ever stops, so the game always has somewhere to send to.
+`bin/background install` sets that up once; after that:
+
+```sh
+bin/background restart      # restart it, waiting until it answers
+bin/background status       # whether it is up
+bin/background log          # follow its log, in ~/Library/Logs/com.zoro.circuital.log
+bin/background stop         # stop it until the next login, or bin/background start
+```
+
+Starting a server by hand on 2472 while that one is up says so and stops, rather than
+failing on a taken port. Any other port starts as usual.
+
 ```sh
 bin/rails db:prepare
-bin/rails server
 
 bin/rails test              # models and the API
 bin/rails test:system       # the canvas, in a real browser

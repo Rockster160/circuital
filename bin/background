@@ -1,0 +1,93 @@
+#!/usr/bin/env ruby
+# Looks after the map server that runs in the background, at login, on its own.
+#
+#   bin/background install   write the launch agent and start it (once; safe to repeat)
+#   bin/background restart   restart it and wait until it answers
+#   bin/background status    whether it is up
+#   bin/background log       follow its log
+#   bin/background stop      stop it until the next login or `start`
+#   bin/background start     start it again
+#   bin/background run       what the launch agent runs; not for using by hand
+require_relative "../lib/background_server"
+
+server = BackgroundServer
+WAIT_SECONDS = 60
+
+wait_until_answering = lambda {
+  WAIT_SECONDS.times {
+    return true if server.answering?
+
+    sleep(1)
+  }
+  false
+}
+
+report = lambda { |done|
+  if wait_until_answering.call
+    puts("#{done}: answering at #{server::URL}")
+  else
+    abort("#{done}, but nothing answers at #{server::URL} yet. Its log: #{server::LOG}")
+  end
+}
+
+case ARGV.first
+when "install"
+  current = File.exist?(server::PLIST) ? File.read(server::PLIST) : nil
+  if current == server.plist
+    puts("already applied: #{server::PLIST}")
+  else
+    File.write(server::PLIST, server.plist)
+    puts("WROTE #{server::PLIST}")
+    system("launchctl", "bootout", server.target, err: File::NULL) if server.loaded?
+  end
+
+  if server.loaded?
+    puts("already applied: #{server::LABEL} is loaded")
+  else
+    system("launchctl", "bootstrap", "gui/#{Process.uid}", server::PLIST) || abort("launchctl refused")
+    report.call("Started")
+  end
+when "restart"
+  abort("Not installed yet. Run bin/background install first.") unless server.loaded?
+
+  system("launchctl", "kickstart", "-k", server.target) || abort("launchctl refused")
+  report.call("Restarted")
+when "start"
+  if server.loaded?
+    system("launchctl", "kickstart", server.target) || abort("launchctl refused")
+  else
+    abort("Not installed yet. Run bin/background install first.") unless File.exist?(server::PLIST)
+
+    system("launchctl", "bootstrap", "gui/#{Process.uid}", server::PLIST) || abort("launchctl refused")
+  end
+  report.call("Started")
+when "stop"
+  if server.loaded?
+    system("launchctl", "bootout", server.target)
+    puts("Stopped. It starts again at your next login, or with bin/background start.")
+  else
+    puts("already applied: it is not running")
+  end
+when "status"
+  if !server.loaded?
+    puts("Not running. Start it with bin/background start.")
+  elsif !server.running?
+    puts("Loaded, but not running right now: it is being started again. Its log: #{server::LOG}")
+  elsif server.answering?
+    puts("Running (pid #{server.pid}), answering at #{server::URL}")
+  else
+    puts("Running (pid #{server.pid}), but not answering yet. Its log: #{server::LOG}")
+  end
+when "log"
+  exec("tail", "-n", "50", "-f", server::LOG)
+when "run"
+  server.clear_stale_pidfile
+  Dir.chdir(server::ROOT)
+  exec(
+    File.join(server::ROOT, "bin/rails"), "server",
+    "-p", server::PORT.to_s,
+    "-P", server::PIDFILE,
+  )
+else
+  puts(File.read(__FILE__).lines.drop(1).take_while { |line| line.start_with?("#") }.join.gsub(/^# ?/, ""))
+end
