@@ -4,6 +4,8 @@ import Map from "pages/coord_maps/map";
 import Settings from "pages/coord_maps/settings";
 import Filter from "pages/coord_maps/filter";
 import Hidden from "pages/coord_maps/hidden";
+import Tracked from "pages/coord_maps/tracked";
+import Here from "pages/coord_maps/here";
 import Labels from "pages/coord_maps/labels";
 import Overlay from "pages/coord_maps/overlay";
 import fetchJson from "components/fetchJson";
@@ -193,8 +195,10 @@ export default class Point {
   }
 
   // Everything that is actually on the map right now
+  // Tracking is asking to see it, so a "!!" in the search never takes a tracked one away
   static get shown() {
-    return Point.points.filter((point) => !Hidden.point(point.id));
+    return Point.points.filter((point) =>
+      !Hidden.point(point.id) && (point.tracked || !Filter.hides(point)));
   }
 
   static allTags() {
@@ -268,6 +272,7 @@ export default class Point {
     field("input#tags").value = (tags || []).join(", ");
     field("textarea#notes").value = notes || "";
     field("input#pinned").checked = !!pinned;
+    field("input#track_point").checked = id ? Tracked.point(id) : false;
     field("input#home").checked = id ? Number(id) === map.homePointId : false;
     field("select#shape").value = shape || "circle";
     field("input#icon").value = icon || "";
@@ -397,13 +402,22 @@ export default class Point {
   }
 
   // Lines and points share one ordering so a low path can run underneath the
-  // places above it. Filtered-out points sink to the bottom, pinned ones float.
+  // places above it. Filtered-out points sink to the bottom, pinned ones float,
+  // and a tracked one floats above everything.
   static drawables() {
     const items = [];
 
     this.shown.forEach((point) => {
-      const faded = Filter.faded(point);
-      items.push({ line: false, point, faded, depth: point.depth, pinned: point.pinned });
+      // Tracking is asking to see it whatever the search is after
+      const faded = !point.tracked && Filter.faded(point);
+      items.push({
+        line:    false,
+        point,
+        faded,
+        depth:   point.depth,
+        pinned:  point.pinned,
+        tracked: point.tracked,
+      });
 
       point.line_to_ids.forEach((id) => {
         const other = Point.find(id);
@@ -452,20 +466,25 @@ export default class Point {
 
     map.ctx.globalAlpha = 1;
 
-    // Reversed, so the point drawn on top is the one that keeps its name when
-    // two of them are fighting over the same patch of screen
+    // Reversed, so where nothing else settles which of two keeps its name,
+    // the one drawn on top does
     items
       .filter((item) => !item.line)
       .reverse()
-      .forEach((item, index) => {
+      .forEach((item) => {
         const alpha = item.faded ? fade : 1;
         const box = item.point.labelBox(map.ctx);
         if (!box) {
           return;
         }
 
+        // A tracked point never gives up its name to anything else. Among the
+        // rest, one the search found beats one it did not, then the nearer to
+        // you, then the higher up.
         Labels.add({
-          priority: (item.faded ? 5000 : 1000) + index,
+          priority: item.point.tracked ? 0 : item.faded ? 5000 : 1000,
+          away:     item.point.distanceFromYou()?.across,
+          height:   item.point.elevation,
           box,
           draw: () => item.point.drawLabel(alpha),
         });
@@ -491,23 +510,28 @@ export default class Point {
     return { x, y, angle: Math.atan2(sy - y, sx - x) };
   }
 
+  // A tracked point keeps its arrow with the edge markers turned off, drawn
+  // larger, on top of the rest, and with its name and distance beside it
   static drawEdgeMarkers() {
-    if (!Settings.get("edgeMarkers")) {
-      return;
-    }
+    const all = Settings.get("edgeMarkers");
     const ctx = Map.instance.ctx;
     const fade = Settings.get("fade") / 100;
+    const points = Point.shown
+      .filter((point) => all || point.tracked)
+      .sort((a, b) => Number(a.tracked) - Number(b.tracked));
 
-    Point.shown.forEach((point) => {
+    points.forEach((point) => {
       const marker = Point.edgeMarker(point);
       if (!marker) {
         return;
       }
+      const size = point.tracked ? 1.7 : 1;
 
       ctx.save();
-      ctx.globalAlpha = Filter.faded(point) ? fade : 0.7;
+      ctx.globalAlpha = point.tracked ? 1 : Filter.faded(point) ? fade : 0.7;
       ctx.translate(marker.x, marker.y);
       ctx.rotate(marker.angle);
+      ctx.scale(size, size);
       ctx.beginPath();
       ctx.moveTo(7, 0);
       ctx.lineTo(-4, 4.5);
@@ -516,6 +540,10 @@ export default class Point {
       ctx.fillStyle = point.color;
       ctx.fill();
       ctx.restore();
+
+      if (point.tracked) {
+        drawTrackedLabel(ctx, point, marker);
+      }
     });
   }
 
@@ -622,20 +650,66 @@ export default class Point {
   // disagree about how much room it takes
   labelLines() {
     const lines = [];
+    const next = () => (lines.length === 0 ? 4 : lines[lines.length - 1].dy + 11);
 
     if (this.name) {
-      lines.push({ text: this.title, font: "11px Arial", dy: 4, alpha: 1 });
+      lines.push({ text: this.title, font: "11px Arial", dy: next(), alpha: 1 });
     }
     if (Settings.get("coords")) {
-      lines.push({
-        text: this.coordsText(),
-        font: "9px Arial",
-        dy: this.name ? 15 : 4,
-        alpha: 0.65,
-      });
+      lines.push({ text: this.coordsText(), font: "9px Arial", dy: next(), alpha: 0.65 });
+    }
+    const away = this.tracked ? this.distanceText() : null;
+    if (away) {
+      lines.push({ text: away, font: "bold 10px Arial", dy: next(), alpha: 0.9 });
     }
 
     return lines;
+  }
+
+  get tracked() {
+    return Tracked.point(this.id);
+  }
+
+  // How far it is from you in this map's blocks: across the ground, and up or
+  // down when both heights are known. Null with nowhere on a map shown here to
+  // measure from.
+  distanceFromYou() {
+    const here = Here.state;
+    const factor = Here.factor;
+    if (!here || factor === null) {
+      return null;
+    }
+
+    // Your position is scaled onto this map the way an overlaid map's points
+    // are: the ground, never the height
+    const ground = this.map.axes === "xy" ? ["x", "y"] : ["x", "z"];
+    const yours = (axis) => (axis === "y" ? 1 : factor) * (here[axis] || 0);
+    const across = Math.hypot(...ground.map((axis) => (this[axis] || 0) - yours(axis)));
+    const rise = (
+      this.elevation !== null && here.y != null
+        ? Math.floor(this.elevation) - Math.floor(here.y)
+        : 0
+    );
+    return { across, rise };
+  }
+
+  // "340 blocks · 12 down"
+  distanceText() {
+    const distance = this.distanceFromYou();
+    if (!distance) {
+      return null;
+    }
+    const { across, rise } = distance;
+    const parts = [`${Math.round(across).toLocaleString()} blocks`];
+    if (rise !== 0) {
+      parts.push(`${Math.abs(rise)} ${rise > 0 ? "up" : "down"}`);
+    }
+    return parts.join(" · ");
+  }
+
+  // Its height, on a map that has one
+  get elevation() {
+    return this.map.hasElevation && this.y != null ? this.y : null;
   }
 
   // Where the label lands on the canvas, however the view is turned
@@ -668,7 +742,7 @@ export default class Point {
 
   // Higher is drawn later
   stackOrder() {
-    return (this.pinned ? 1e6 : 0) + this.depth;
+    return (this.tracked ? 2e6 : this.pinned ? 1e6 : 0) + this.depth;
   }
 
   // How big it is drawn. An icon is a character, which needs more room than a
@@ -768,7 +842,44 @@ export default class Point {
 
 const GRAVE_ICON = "\u{1FAA6}";
 
-const rank = (item) => (item.faded ? 0 : item.pinned ? 2 : 1);
+const TRACKED_INSET = { top: 46, side: 4 };
+
+// A tracked point's name and distance on a pill beside its edge arrow, pulled
+// in toward the middle of the map and kept on the canvas whichever edge or
+// corner the arrow is pinned to
+function drawTrackedLabel(ctx, point, marker) {
+  const map = Map.instance;
+  const text = [point.name || "Unnamed", point.distanceText()].filter(Boolean).join(" · ");
+
+  ctx.save();
+  ctx.font = "bold 11px Arial";
+  const width = ctx.measureText(text).width + 12;
+  const height = 18;
+  const centerX = marker.x - Math.cos(marker.angle) * (16 + width / 2);
+  const centerY = marker.y - Math.sin(marker.angle) * (16 + height / 2);
+  const left = clamp(centerX - width / 2, TRACKED_INSET.side, map.width - width - TRACKED_INSET.side);
+  const top = clamp(centerY - height / 2, TRACKED_INSET.top, map.height - height - TRACKED_INSET.side);
+
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = Settings.colors.background;
+  ctx.strokeStyle = point.color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(left, top, width, height, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = Settings.colors.label;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, left + 6, top + height / 2 + 1);
+  ctx.restore();
+}
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+const rank = (item) => (item.tracked ? 3 : item.faded ? 0 : item.pinned ? 2 : 1);
 
 const round = (val) =>
   val === null || val === undefined || val === "" ? null : Math.round(val);

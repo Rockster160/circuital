@@ -32,6 +32,40 @@ class EntityChannelTest < ActionCable::Channel::TestCase
     assert_equal 30_000, transmissions.last["stale_after"]
   end
 
+  test "an alert goes out to the game and every page once, and a watch at most once a minute" do
+    EntityChannel::ALERTED.clear
+    subscribe_to_world
+    here = "here_#{@world.friendly_url}"
+    alert = {
+      "watch"  => "piglin brute",
+      "uuid"   => "bbb",
+      "title"  => "piglin_brute",
+      "detail" => "-120 45 310 · 34 blocks away",
+    }
+
+    assert_broadcasts(here, 1) do
+      perform :alert, alert
+      perform :alert, alert
+    end
+    assert_equal alert, JSON.parse(broadcasts(here).last)["alert"]
+
+    # Another one for the same watch waits out the minute; another watch does not
+    assert_no_broadcasts(here) { perform :alert, alert.merge("uuid" => "ccc") }
+    assert_broadcasts(here, 1) { perform :alert, alert.merge("watch" => "brute") }
+
+    # A minute on, one already said is still not news, and a new one is
+    travel 61.seconds do
+      assert_no_broadcasts(here) { perform :alert, alert }
+      assert_broadcasts(here, 1) { perform :alert, alert.merge("uuid" => "ccc") }
+    end
+
+    # Nothing to say what turned up is nothing to pass on
+    travel 3.minutes do
+      assert_no_broadcasts(here) { perform :alert, alert.except("title").merge("uuid" => "ddd") }
+      assert_no_broadcasts(stream_name) { perform :alert, alert.merge("uuid" => "eee") }
+    end
+  end
+
   test "a pushed list goes straight back out to everyone watching" do
     subscribe_to_world
 

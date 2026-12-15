@@ -165,6 +165,18 @@ key left out of the next one is gone, the same way the position is.
 `DELETE` either address to clear it. It also comes back with the rest of the
 map from `/state`.
 
+**Tracking a point** keeps an eye on it from wherever you are. The ◎ on its row
+in the points list turns it on and off. A tracked point always keeps its name
+on the map, with how far it is from you under it — `340 blocks · 12 down`,
+across the ground and up or down, in that map's blocks. Off screen, its arrow
+at the edge is drawn larger with the name and distance beside it, even with
+edge markers turned off. It is drawn over every other point and never fades
+under a search. Like hiding, it is yours alone and kept per map.
+
+**Crowded labels** give way in order. Where two names would land on each
+other, the one kept is a tracked point or a mob a watch has found, then whatever
+the search found, then the nearer to you, then the higher up.
+
 ### Streaming where you are
 
 For anything pushing a position continuously there is a channel of its own, so
@@ -309,7 +321,25 @@ panel, which has a place of its own in the toolbar and a search to go with it.
 Commas search for several things at once, and any of them can say how far
 from you: `hostile<10` is hostile mobs closer than ten blocks, `<10` alone is
 anything that close, and `>`, `<=` and `>=` work too, so `hostile<10, slime`
-finds every slime and only the hostile mobs nearby. A space and an underscore are
+finds every slime and only the hostile mobs nearby. `y` is height instead, and
+`~y` how far above or below you, either way, as `<10` is across the ground:
+`~y<10` is within ten blocks of your level. A sign on the number picks a side,
+so `~y>+0` is above you and `~y<-20` more than twenty below. One part can
+measure as often as it needs: `y<30` is anything below Y 30, `~y>-5 ~y<10`
+anything from five blocks below you to ten above, `hostile ~y=0` the hostile
+mobs on your level, and `~y>+0 <20` whatever is over your head within twenty
+blocks. Whatever is measured from you follows you as
+you move, something on another map is never near you, and something with no
+height is never at any. A part starting with `!`
+leaves out whatever it finds instead: `!zombi` is everything but the zombies,
+and `hostile, !creeper` every hostile mob bar the creepers. Two, `!!`, take
+what they find off the map altogether rather than fading it, so
+`zombie, !!passive, !!neutral` makes the zombies stand out, leaves the other
+hostile mobs faded, and hides the passive and neutral ones. Something watched
+is never hidden. `player:alchemiblu` is that player, by name. The points search
+takes commas, `!` and `!!` the same way, and fades the points it leaves out on
+the map just as the tag filter does. The ⓘ beside either search opens all of this
+with examples. A space and an underscore are
 the same to every search on the map, so `zombie villager` finds `zombie_villager`
 and `iron_farm` finds Iron Farm. As well as its name, type and
 anything the sender said, every entity answers to what kind of thing it is —
@@ -317,7 +347,40 @@ anything the sender said, every entity answers to what kind of thing it is —
 `undead`, `nether`, `aquatic`, `illager` or `boss`, and `tameable` until the
 sender says it is `tamed` — listed under it in the panel. Searching takes nothing off the map: the ones it leaves out are faded, the way
 a point nobody is filtering for is faded, so what is being looked for stands
-out of everything around it rather than out of an empty map.
+out of everything around it rather than out of an empty map, unless a `!!`
+part takes something off.
+
+**Watch this search**, under the search box, keeps that search running in the
+background, and says so the moment it finds something it had not found
+before — `piglin brute` while you dig toward a bastion, or `hostile <16` on the
+way home. The page flashes red, chimes and puts a note in the corner, and with
+the browser's permission, asked on the first watch, a notification goes up over
+whatever else is on screen. The game hears it too, over the position's channel:
+the mod puts it across the middle of the screen with a bell and a line in
+chat. A watch speaks up at most once a minute, however many pages are open on
+the world: everything one list brought is one alert, about the nearest, with
+how many more came with it, and an entity already announced is not again for
+ten minutes. Watches belong to the browser and cover the whole
+world; the × on one stops it.
+
+**Reminders**, in a panel of their own on the toolbar (`r`), say something once
+in game the next time a search finds something in the world: `player:alchemiblu`
+with "Run /allowall!", or `slime ~y<10` with "Catch Slimes!". They take the
+entity search, where `player:` means that player being on anywhere rather than
+close enough to stream. They belong to the world, so the game's `/remind` and
+every page share one list, and the game does the looking, so they work with no
+page open. Each change goes down the position's channel as the whole list, on
+its own, and the game takes one away once it has said it:
+
+```sh
+curl http://localhost:2472/map/everhaven/reminders
+curl -X POST http://localhost:2472/map/everhaven/reminders -H 'Content-Type: application/json' \
+  -d '{"reminder": {"search": "player:alchemiblu", "message": "Run /allowall!"}}'
+curl -X DELETE http://localhost:2472/map/everhaven/reminders/1
+```
+
+A search of nothing but `!` parts only says what to leave out, which would go
+off for anything at once, so it is turned away.
 
 The top of the Entities panel is a small table with a row each for mobs and
 players, dropped items, and everything else. **Stream** is the world's, shared by
@@ -325,14 +388,7 @@ everyone looking at it: ticked, the game sends that kind; unticked, it sends
 none of it, and with nothing ticked the page never opens the socket in the
 first place. **Show** is this page's, and only decides what is drawn on the
 map. Streamed ones stay in the list either way, since a list you cannot see is
-no way to find out what is out there. Below it,
-**Only within** keeps the list and the map to whatever is that many blocks of
-you across the ground, drawn as a ring around you. **From … below to … above
-you** does the same for height, measured from yours as you move: blank is no
-limit on that side and 0 is nothing on that side, so 0 and 0 is your own level
-and 0 below with any above is only what is over your head. Something on
-another map, or with no height, is never within it. Maps without heights do not
-show it.
+no way to find out what is out there.
 
 ### Pushing a point at a world
 

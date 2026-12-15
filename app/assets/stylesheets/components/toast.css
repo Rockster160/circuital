@@ -23,6 +23,12 @@
   animation: toast-in 0.15s ease-out;
 }
 
+.toast-alert {
+  background: rgba(150, 32, 32, 0.96);
+  border-color: #e5484d;
+  font-weight: bold;
+}
+
 .toast-error {
   background: rgba(150, 32, 32, 0.96);
   border-color: rgba(255, 150, 150, 0.4);

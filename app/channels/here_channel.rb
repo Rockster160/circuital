@@ -29,12 +29,31 @@ class HereChannel < ApplicationCable::Channel
     ActionCable.server.broadcast(stream_name(world.friendly_url), { streaming: world.streaming })
   end
 
+  # Something being watched for has turned up, for every page and the game to
+  # say so. On its own, like the streaming flags, so it is never taken for a
+  # position.
+  def self.broadcast_alert(world_url, alert)
+    ActionCable.server.broadcast(stream_name(world_url), { alert: })
+  end
+
+  # Every reminder the world has, whenever one is added or taken away, so the
+  # game knows what to look for and every page what to list. On its own, so it
+  # is never taken for a position.
+  def self.broadcast_reminders(world)
+    ActionCable.server.broadcast(stream_name(world.friendly_url), { reminders: reminders_of(world) })
+  end
+
+  def self.reminders_of(world)
+    world.reminders.oldest_first.map(&:as_json)
+  end
+
   def subscribed
     stream_from HereChannel.stream_name(params[:world])
 
-    # So a fresh connection knows where things stand, and what to send
+    # So a fresh connection knows where things stand, what to send, and what to
+    # remind about
     world = load_world
-    transmit({ here: world.here, streaming: world.streaming })
+    transmit({ here: world.here, streaming: world.streaming, reminders: HereChannel.reminders_of(world) })
   end
 
   # Pushed as often as anything likes. Every one is answered with a broadcast

@@ -356,23 +356,6 @@ body[data-map-contrast="light"] {
   }
 }
 
-.entity-range {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0 10px;
-  font-size: 13px;
-
-  input {
-    width: 80px;
-    margin: 0;
-  }
-
-  &#entity-height input {
-    width: 64px;
-  }
-}
-
 .entity-tags {
   opacity: 0.7;
 }
@@ -423,6 +406,141 @@ body[data-map-contrast="light"] {
 .home-marker {
   margin-right: 4px;
   opacity: 0.7;
+}
+
+/* New Shape, at the top of the Points panel beside "show all" */
+.map-tool.panel-action {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
+.reminder-form {
+  margin: 8px 0 12px;
+
+  .field {
+    margin-bottom: 8px;
+  }
+}
+
+.reminder-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.error-hint {
+  color: #e5484d;
+}
+
+.error-hint:empty {
+  display: none;
+}
+
+.reminder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reminder-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 4px 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid #4fb6e8;
+  background: rgba(79, 182, 232, 0.12);
+}
+
+.reminder-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reminder-message {
+  font-size: 13px;
+}
+
+.reminder-search {
+  font-size: 12px;
+  color: var(--panel-muted);
+}
+
+.reminder-remove {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.entity-watch {
+  margin: 6px 0 8px;
+
+  button.map-tool {
+    font-size: 12px;
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.entity-watches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.entity-watch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 2px 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: rgba(229, 72, 77, 0.18);
+
+  button {
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+}
+
+/* Something watched for has turned up: the edges of the window pulse red a
+   few times and settle, so it is seen from across the room */
+body.alerting::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 6px #e5484d, inset 0 0 80px rgba(229, 72, 77, 0.55);
+  animation: alert-flash 0.7s ease-in-out 4 both;
+}
+
+@keyframes alert-flash {
+  0%,
+  100% {
+    opacity: 0;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.tracked-marker {
+  margin-right: 4px;
+  font-weight: bold;
 }
 
 .tag-filter {
@@ -875,5 +993,97 @@ body[data-map-contrast="light"] {
     background: rgba(0, 0, 0, 0.25);
     cursor: pointer;
     user-select: all;
+  }
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .form-control {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.search-help {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--panel-muted);
+  font: italic bold 13px Georgia, serif;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--panel-text);
+    border-color: var(--panel-muted);
+  }
+}
+
+.search-guide {
+  font-size: 14px;
+  line-height: 1.45;
+
+  h3 {
+    margin: 0 0 8px;
+  }
+
+  h4 {
+    margin: 18px 0 6px;
+  }
+
+  p {
+    margin: 6px 0;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  td {
+    padding: 4px 0;
+    vertical-align: top;
+  }
+
+  td:first-child {
+    width: 45%;
+    padding-right: 12px;
+  }
+
+  code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.28);
+    font-size: 13px;
+  }
+
+  p code {
+    white-space: nowrap;
+  }
+
+  /* On a phone each search sits above what it does rather than squeezed
+     beside it */
+  @media (max-width: 520px) {
+    td {
+      display: block;
+    }
+
+    td:first-child {
+      width: auto;
+      padding: 8px 0 0;
+    }
+  }
+
+  .search-words {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
   }
 }

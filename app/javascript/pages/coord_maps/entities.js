@@ -6,7 +6,7 @@ import { flatAngle } from "pages/coord_maps/bearing";
 import { detailPairs } from "pages/coord_maps/detail";
 import Here from "pages/coord_maps/here";
 import { entityTags } from "pages/coord_maps/entity_tags";
-import searchable from "pages/coord_maps/searchable";
+import searchable, { found, hides, searchTerms } from "pages/coord_maps/searchable";
 import fetchJson from "components/fetchJson";
 
 const DEFAULT_COLOR = "#7fd1a6";
@@ -46,7 +46,11 @@ export default class Entities {
   static #callbacks = [];
   static #wasFresh = false;
   static #sender = null;
+  static #alerter = null;
   static #terms = [];
+  // For each watch, the ones it found in the last list, so only a newcomer
+  // raises an alert
+  static #spotted = new globalThis.Map();
   static kinds = Object.keys(SHOW_SETTING);
   // Which kinds the world wants sent, as the page was drawn and then as the
   // world says whenever it changes
@@ -76,8 +80,93 @@ export default class Entities {
     Entities.#wasFresh = Entities.fresh;
     Entities.received += 1;
 
+    Entities.#checkWatches();
     Entities.#notify();
     return true;
+  }
+
+  // Entity searches to be told about: the moment one finds something it did
+  // not find in the list before, an alert goes out. Kept with the settings,
+  // so they outlast a reload, for the whole world rather than one map.
+  static get watches() {
+    return Settings.get("watches") || [];
+  }
+
+  static watchFor(text) {
+    const watch = String(text || "").trim();
+    if (!watch || Entities.watches.includes(watch)) {
+      return;
+    }
+    Settings.set("watches", [...Entities.watches, watch]);
+    Entities.#checkWatches();
+  }
+
+  static unwatch(watch) {
+    Settings.set("watches", Entities.watches.filter((other) => other !== watch));
+    Entities.#spotted.delete(watch);
+  }
+
+  // Where an alert goes to be passed on, to every page and to the game
+  static connectAlerts(alerter) {
+    Entities.#alerter = alerter;
+  }
+
+  // A page just opened, or a watch just added, finds whatever is already out
+  // there. That is news to this page, and the server passes on only what has
+  // not been said lately, so it is no news twice to anyone else.
+  static #checkWatches() {
+    if (!Entities.fresh) {
+      return;
+    }
+    const spotted = new globalThis.Map();
+
+    Entities.watches.forEach((watch) => {
+      const terms = searchTerms(watch).map(parseTerm);
+      const before = Entities.#spotted.get(watch) || new Set();
+      const found = Entities.list.filter((entity) =>
+        Entities.streamed(entity) && Entities.answers(entity, terms));
+      const newcomers = found.filter((entity) => !before.has(entity.uuid));
+
+      if (newcomers.length > 0) {
+        Entities.#raise(watch, newcomers);
+      }
+      spotted.set(watch, new Set(found.map((entity) => entity.uuid)));
+    });
+    Entities.#spotted = spotted;
+  }
+
+  // Whether a watched search has found it
+  static watched(entity) {
+    return [...Entities.#spotted.values()].some((found) => found.has(entity.uuid));
+  }
+
+  // One alert for everything a list brought, about the nearest of them
+  static #raise(watch, newcomers) {
+    const [entity, ...others] = [...newcomers].sort((a, b) =>
+      (across(a) ?? Infinity) - (across(b) ?? Infinity));
+    const more = others.length > 0 ? ` · and ${others.length} more` : "";
+
+    Entities.#alerter?.({
+      watch,
+      uuid:   entity.uuid,
+      title:  Entities.title(entity),
+      detail: `${Entities.whereabouts(entity)}${more}`,
+    });
+  }
+
+  // Where it is, as an alert says it: "-120 45 310 · 34 blocks away · 6 below
+  // you", or just the coordinates with nowhere of yours to measure from
+  static whereabouts(entity) {
+    const parts = [Entities.coordsText(entity)];
+    const distance = across(entity);
+    if (distance !== null) {
+      parts.push(`${distance} blocks away`);
+    }
+    const rise = Entities.rise(entity);
+    if (rise) {
+      parts.push(`${Math.abs(rise)} ${rise > 0 ? "above" : "below"} you`);
+    }
+    return parts.join(" · ");
   }
 
   // Whether what we are holding is new enough that something older than it
@@ -190,88 +279,18 @@ export default class Entities {
   }
 
   // The ones there are to show: a list still worth believing, on a map this
-  // one can place them on, and close enough to you if that has been asked for
+  // one can place them on
   static get shown() {
     if (!Entities.fresh) {
       return [];
     }
-    return Entities.list.filter((entity) =>
-      Entities.streamed(entity) && Entities.place(entity) && Entities.inReach(entity));
+    return Entities.list.filter((entity) => Entities.streamed(entity) && Entities.place(entity));
   }
 
   // A list sent before a kind was turned off still has some of it in, and
   // stops showing it the moment it was asked to rather than a list later
   static streamed(entity) {
     return Entities.streams(Entities.kindOf(entity));
-  }
-
-  // Ones that would be shown but for being too far from you, across the
-  // ground or up and down
-  static get outOfRange() {
-    if (!Entities.fresh || !Entities.limited) {
-      return 0;
-    }
-    return Entities.list.filter((entity) =>
-      Entities.streamed(entity) && Entities.place(entity) && !Entities.inReach(entity)).length;
-  }
-
-  // Any limit on how far from you something may be
-  static get limited() {
-    const { below, above } = Entities.height;
-    return !!Entities.range || below !== null || above !== null;
-  }
-
-  static inReach(entity) {
-    return Entities.withinRange(entity) && Entities.withinHeight(entity);
-  }
-
-  // How far below and above you something may be and still be shown, in
-  // blocks; null on either side for no limit. Zero is a limit: nothing below
-  // you at all. Only a map with heights has any.
-  static get height() {
-    if (!Map.instance?.hasElevation) {
-      return { below: null, above: null };
-    }
-    const limit = (key) => {
-      const value = Settings.get(key);
-      return value === null || value === "" || !(Number(value) >= 0) ? null : Number(value);
-    };
-    return { below: limit("entityBelow"), above: limit("entityAbove") };
-  }
-
-  // Measured from your height, so with no height to measure from there is no
-  // limit to apply. Something on another map is at no height of yours, and
-  // something whose height nobody sent cannot be said to be within it.
-  static withinHeight(entity) {
-    const { below, above } = Entities.height;
-    const here = Here.state;
-    if ((below === null && above === null) || !Here.known || here?.y == null) {
-      return true;
-    }
-    if (entity.y == null || (entity.map && here.map && !sameMap(entity.map, here.map))) {
-      return false;
-    }
-
-    const rise = Math.floor(entity.y) - Math.floor(here.y);
-    return (below === null || rise >= -below) && (above === null || rise <= above);
-  }
-
-  // How far from you anything may be and still be shown, in blocks; null for
-  // no limit
-  static get range() {
-    const range = Number(Settings.get("entityRange"));
-    return range > 0 ? range : null;
-  }
-
-  // Measured from where you are, so with nowhere to measure from there is no
-  // limit to apply. Something on another map is not near you at all.
-  static withinRange(entity) {
-    const range = Entities.range;
-    if (!range || !Here.known) {
-      return true;
-    }
-    const distance = Entities.distance(entity);
-    return distance !== null && distance <= range;
   }
 
   // How far it is from you across the ground, in the blocks of the map you are
@@ -286,6 +305,20 @@ export default class Entities {
     return Math.hypot(...axes.map((axis) => (entity[axis] || 0) - (here[axis] || 0)));
   }
 
+  // How far above you it is in whole blocks, the way the list writes heights;
+  // below you is negative. Null when it is on another map, or either height
+  // is unknown.
+  static rise(entity) {
+    const here = Here.state;
+    if (here?.y == null || entity.y == null) {
+      return null;
+    }
+    if (entity.map && here.map && !sameMap(entity.map, here.map)) {
+      return null;
+    }
+    return Math.floor(entity.y) - Math.floor(here.y);
+  }
+
   // What kind of thing it is - hostile, undead, player - beyond its own type
   static tags(entity) {
     return entityTags(entity);
@@ -296,15 +329,24 @@ export default class Entities {
   // is found. Each can also say how far from you - "hostile<10" is a hostile
   // mob closer than ten blocks, and "<10" on its own is anything that close -
   // so "hostile<10, slime" is every slime and only the hostile mobs nearby.
+  // "y" is its height instead, and "~y" how far above or below you, either
+  // way, as "<10" is across the ground - "~y<10" is within ten blocks of your
+  // level. A sign on the number picks a side: "~y>+0" is above you, "~y<-20"
+  // more than twenty below. A term can measure as often as it likes: "y<30" is
+  // anything below Y 30, "~y>-5 ~y<10" anything from five blocks below you to
+  // ten above, "hostile ~y=0" the ones on your level.
+  // One starting with "!" leaves out whatever it finds, so "!zombi" is
+  // everything but the zombies and "hostile, !creeper" every hostile mob bar one.
+  // "player:alchemiblu" is that player, by name.
   //
-  // Searching takes nothing off the map: the ones that do not match are faded
-  // the way a point nobody is filtering for is faded, so what is being looked
-  // for stands out of everything around it rather than out of an empty map.
+  // Searching takes nothing off the map on its own: the ones that do not match
+  // are faded the way a point nobody is filtering for is faded, so what is being
+  // looked for stands out of everything around it rather than out of an empty
+  // map. A part starting "!!" is the exception, and takes what it finds off.
+  // "zombie, !!passive" makes the zombies stand out, fades the rest, and hides
+  // the passive mobs altogether.
   static look(text) {
-    Entities.#terms = searchable(text)
-      .split(",")
-      .map(parseTerm)
-      .filter(Boolean);
+    Entities.#terms = searchTerms(text).map(parseTerm);
     Entities.#notify();
   }
 
@@ -313,15 +355,30 @@ export default class Entities {
   }
 
   // Whether any of the terms is measured from you, so moving changes what matches
-  static get lookingByDistance() {
-    return Entities.#terms.some((term) => term.within);
+  static get lookingFromYou() {
+    return Entities.#terms.some((term) => term.conditions.length > 0);
   }
 
   static matches(entity) {
-    if (!Entities.looking) {
-      return true;
-    }
+    return !Entities.looking || Entities.answers(entity, Entities.#terms);
+  }
 
+  // Whether an entity is found by a search already cut into its terms
+  static answers(entity, terms) {
+    return found(terms, Entities.#answering(entity));
+  }
+
+  static faded(entity) {
+    return Entities.looking && !Entities.matches(entity);
+  }
+
+  // Taken off the map by a "!!" part of the search, rather than faded
+  static hidden(entity) {
+    return hides(Entities.#terms, Entities.#answering(entity));
+  }
+
+  // Whether one part of a search answers to it
+  static #answering(entity) {
     const text = searchable([
       Entities.title(entity),
       Entities.describe(entity),
@@ -330,12 +387,7 @@ export default class Entities {
       Entities.tags(entity).join(" "),
     ].join(" "));
 
-    return Entities.#terms.some((term) =>
-      text.includes(term.text) && (!term.within || term.within(Entities.distance(entity))));
-  }
-
-  static faded(entity) {
-    return Entities.looking && !Entities.matches(entity);
+    return (term) => text.includes(term.text) && term.conditions.every((condition) => condition(entity));
   }
 
   static onChange(callback) {
@@ -427,24 +479,27 @@ export default class Entities {
   static draw() {
     const map = Map.instance;
     const ctx = map.ctx;
-    const list = Entities.shown.filter((entity) => Entities.drawn(entity));
-    if (Entities.kinds.some((kind) => Entities.streams(kind) && Entities.shows(kind))) {
-      drawRange(map, ctx);
-    }
+    // Watching is asking to see it, so a "!!" never takes a watched one away
+    const list = Entities.shown.filter((entity) =>
+      Entities.drawn(entity) && (Entities.watched(entity) || !Entities.hidden(entity)));
     if (list.length === 0) {
       return;
     }
 
-    // The faded ones first, so the one being searched for is the one drawn
-    // on top where two of them are standing in the same place
+    // The faded ones first and the watched ones last, so the one being
+    // looked for is the one drawn on top where two are standing in the same
+    // place. Watching is asking to see it whatever the search is after.
     const fade = Settings.get("fade") / 100;
     const ordered = list
-      .map((entity) => ({ entity, faded: Entities.faded(entity) }))
-      .sort((a, b) => Number(b.faded) - Number(a.faded));
+      .map((entity) => {
+        const watched = Entities.watched(entity);
+        return { entity, watched, faded: !watched && Entities.faded(entity) };
+      })
+      .sort((a, b) => standing(a) - standing(b));
 
     ctx.save();
 
-    ordered.forEach(({ entity, faded }, index) => {
+    ordered.forEach(({ entity, watched, faded }) => {
       // Faded all the way down is the fade slider set to hidden, and a marker
       // nobody can see should not be holding a label's worth of room either
       const alpha = faded ? fade : Entities.elsewhere(entity) ? 0.5 : 1;
@@ -460,11 +515,15 @@ export default class Entities {
 
       const box = labelBox(map, ctx, entity, x, y);
       if (box) {
-        // After this map's own points, before an overlaid map's: a mob
-        // wandering past matters less than the places it is wandering past.
-        // One nobody is looking for gives up its name to one who is.
+        // One being watched for keeps its name like a tracked point does.
+        // One the search found comes after the points it found, ahead of an
+        // area's name and anything it did not find. Otherwise, after this
+        // map's own points and before an overlaid map's: a mob wandering past
+        // matters less than the places it is wandering past.
         Labels.add({
-          priority: (faded ? 8000 : 7000) + index,
+          priority: watched ? 0 : faded ? 8000 : Entities.looking ? 3000 : 7000,
+          away:     Entities.distance(entity),
+          height:   entity.y,
           box,
           draw: () => drawLabel(map, ctx, entity, x, y, alpha),
         });
@@ -589,50 +648,73 @@ function drawLabel(map, ctx, entity, x, y, alpha = 1) {
   });
 }
 
-// How far the list reaches, as a ring around you on the map. Only from above:
-// looking from the side, a circle on the ground is a line.
-function drawRange(map, ctx) {
-  const range = Entities.range;
-  const place = Here.plane();
-  if (!range || !place || map.plane !== map.defaultPlane) {
-    return;
-  }
-
-  ctx.save();
-  ctx.globalAlpha = 0.35;
-  ctx.strokeStyle = Settings.colors.label;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([6, 6]);
-  ctx.beginPath();
-  ctx.arc(map.fx(place[0]), map.fv(place[1]), range * Here.factor * map.zoom, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-}
-
 const COMPARISONS = {
-  "<":  (distance, limit) => distance < limit,
-  "<=": (distance, limit) => distance <= limit,
-  ">":  (distance, limit) => distance > limit,
-  ">=": (distance, limit) => distance >= limit,
+  "<":  (value, limit) => value < limit,
+  "<=": (value, limit) => value <= limit,
+  ">":  (value, limit) => value > limit,
+  ">=": (value, limit) => value >= limit,
+  "=":  (value, limit) => value === limit,
 };
 
-// "hostile<10" into what to look for and how far away it may be. Something
-// with no known distance - on another map, or with nobody to measure from -
-// is never near or far, so a term that asks how far never finds it. Whole
-// blocks, the way the list writes it, so "10 blocks away" is never "<10".
-function parseTerm(raw) {
-  const term = raw.trim();
-  const found = term.match(/^(.*?)\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)$/);
-  if (!found) {
-    return term ? { text: term } : null;
+// A measurement anywhere in a term: "<10" across the ground from you, "y<10"
+// for height and "~y<10" for height from yours. The "y" has to stand on its
+// own, so "donkey<10" is still a donkey closer than ten blocks rather than a
+// "donke" below Y 10.
+const MEASUREMENT = /(?:(?:^|\s)(~?)(y))?\s*(<=|>=|<|>|=)\s*([+-]?\d+(?:\.\d+)?)/g;
+
+// Where it comes in the drawing order: faded, plain, then watched on top
+const standing = ({ watched, faded }) => (watched ? 2 : faded ? 0 : 1);
+
+// Its height in whole blocks, the way the list writes it
+function height(entity) {
+  return entity.y == null ? null : Math.floor(entity.y);
+}
+
+// Height from yours, which a bare number measures either way - "~y<10" is
+// within ten blocks of your level, not anything below you however deep - and
+// a signed one measures on its side: "+0" above you, "-20" below.
+function relativeHeight(limit) {
+  if (/^[+-]/.test(limit)) {
+    return (entity) => Entities.rise(entity);
+  }
+  return (entity) => {
+    const rise = Entities.rise(entity);
+    return rise === null ? null : Math.abs(rise);
+  };
+}
+
+// How far across the ground, in whole blocks the way the list writes it, so
+// "10 blocks away" is never "<10"
+function across(entity) {
+  const distance = Entities.distance(entity);
+  return distance === null ? null : Math.round(distance);
+}
+
+// "hostile ~y>-5 ~y<10" into the text to look for and the measurements it
+// has to pass. Something that cannot be measured - on another map, or with
+// nobody to measure from - is never near or far, so a term that measures
+// never finds it.
+function parseTerm({ text: term, exclude, hide }) {
+  // "player:alchemiblu" is that player, by name, and nothing else
+  const player = term.match(/^player:\s*(.+)$/);
+  if (player) {
+    const name = player[1].trim();
+    const isThem = (entity) =>
+      searchable(entity.type) === "player" && searchable(entity.name) === name;
+    return { text: "", exclude, hide, conditions: [isThem] };
   }
 
-  const [, text, comparison, limit] = found;
-  return {
-    text:   text.trim(),
-    within: (distance) =>
-      distance !== null && COMPARISONS[comparison](Math.round(distance), Number(limit)),
-  };
+  const conditions = [];
+  const text = term.replace(MEASUREMENT, (_, relative, vertical, comparison, limit) => {
+    const measure = !vertical ? across : relative ? relativeHeight(limit) : height;
+    conditions.push((entity) => {
+      const value = measure(entity);
+      return value !== null && COMPARISONS[comparison](value, Number(limit));
+    });
+    return " ";
+  });
+
+  return { text: text.replace(/\s+/g, " ").trim(), exclude, hide, conditions };
 }
 
 function readStreaming() {

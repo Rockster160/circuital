@@ -1,6 +1,8 @@
 import consumer from "channels/consumer"
 import Here from "pages/coord_maps/here";
 import Entities from "pages/coord_maps/entities";
+import Alerts from "pages/coord_maps/alerts";
+import Reminders from "pages/coord_maps/reminders";
 
 // A channel of its own for the position, so streaming it does not drag the
 // whole map along on every tick.
@@ -21,6 +23,14 @@ if (canvas) {
           Here.adopt(data.here);
         }
         Entities.adoptStreaming(data.streaming);
+        // Something a page watching this world was waiting for has turned up
+        if (data.alert) {
+          Alerts.show(data.alert);
+        }
+        // The world's reminders, whole, whenever one is added or said
+        if ("reminders" in data) {
+          Reminders.adopt(data.reminders);
+        }
       },
     }
   );

@@ -21,9 +21,13 @@ export default class Labels {
   }
 
   static flush() {
-    // A stable sort, so things queued at the same importance keep their order
+    // At the same importance, the nearer to you goes first, then the higher
+    // up. A stable sort, so anything still tied keeps the order it was queued.
     [...Labels.#queued]
-      .sort((a, b) => a.priority - b.priority)
+      .sort((a, b) =>
+        a.priority - b.priority ||
+        (a.away ?? Infinity) - (b.away ?? Infinity) ||
+        (b.height ?? -Infinity) - (a.height ?? -Infinity))
       .forEach(({ box, draw, offsets }) => {
         if (!box) {
           return draw([0, 0]);

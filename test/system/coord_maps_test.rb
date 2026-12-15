@@ -48,8 +48,14 @@ class CoordMapsTest < ApplicationSystemTestCase
     wait_until { page.evaluate_script("window.Entities.received") > taken }
   end
 
+  # New Shape lives in the Points panel, which has to be open to reach it
+  def open_new_shape
+    find(".map-tool[data-panel='#map-index']").click unless page.has_css?("#map-index.open", wait: 0)
+    find("#new-shape").click
+  end
+
   def listed_names
-    all("#point-list .point-row .point-name").map { |row| row.text.delete("⌂").strip }
+    all("#point-list .point-row .point-name").map { |row| row.text.delete("⌂◎").strip }
   end
 
   # Generous, because it is not measuring anything: the whole suite runs a
@@ -176,8 +182,10 @@ class CoordMapsTest < ApplicationSystemTestCase
     wait_until { @mine.reload.color == "#ff0000" }
     assert_equal "#ff0000", @mine.reload.color
 
-    # The same colour carries over to a shape, which has its own form
-    find("#new-shape").click
+    # The same colour carries over to a shape, which has its own form. Making
+    # one is in the Points panel, not the toolbar.
+    assert_no_selector ".map-toolbar #new-shape"
+    open_new_shape
     assert_equal "#4488ff", find("#shape_color").value
     find("#shape-form [data-paste-color]").click
     assert_equal "#ff0000", find("#shape_color").value
@@ -284,6 +292,7 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "the zoom level counts in chunks, and clicking it goes back to 1x" do
     visit coord_map_path(@map)
     wait_for_points
+    find(".map-tool[data-panel='#map-settings']").click
     select "Chunks — 16, 32, 64, 512…", from: "setting-grid-step"
 
     find("#zoom-level").click
@@ -313,6 +322,11 @@ class CoordMapsTest < ApplicationSystemTestCase
     # A space and an underscore are the same thing to look for
     fill_in "point-search", with: "deep_mine"
     assert_selector "#point-list .point-row", count: 1
+
+    # A "!" leaves out what it finds
+    fill_in "point-search", with: "!mine"
+    assert_selector "#point-list .point-row", count: 1
+    within("#point-list") { assert_no_text "Deep Mine" }
 
     fill_in "point-search", with: ""
     assert_selector "#point-list .point-row", count: 2
@@ -500,7 +514,10 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 2, @map.coord_points.count
     assert @map.coord_points.exists?(name: "Deep Mine")
 
-    # The point came back with a new id, so redo has to chase it
+    # The point came back with a new id, so redo has to chase it - once the
+    # page has heard what that id is
+    back = @map.coord_points.find_by!(name: "Deep Mine").id
+    wait_until { page.evaluate_script("!!window.Point.find(#{back})") }
     page.execute_script("window.History.redo()")
     wait_until { @map.coord_points.count == 1 }
     assert_equal 1, @map.coord_points.count
@@ -621,7 +638,7 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "notes can be left on a shape too" do
     visit coord_map_path(@map)
     find(".map-tool[data-panel='#map-index']").click
-    find("#new-shape").click
+    open_new_shape
 
     select "Area or path", from: "shape_kind"
     fill_in "shape_name", with: "Quarry"
@@ -842,7 +859,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
     # Laying that map over this one brings it into view, scaled the same way
     # that map's points are
-    check "Test Deep — ×8"
+    find("#map-switch .switch-show[title*='Test Deep'][title*='×8']").click
     wait_until { page.evaluate_script("window.Here.active") }
 
     assert_equal 800, page.evaluate_script("window.Here.plane()[0]")
@@ -859,7 +876,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
     # Taking that map away takes the marker with it
     find(".map-tool[data-panel='#map-settings']").click
-    uncheck "Test Deep — ×8"
+    find("#map-switch .switch-show[title*='Test Deep'][title*='×8']").click
     assert_not page.evaluate_script("window.Here.active")
     assert page.evaluate_script("window.Here.known"), "still known, just nowhere to show it"
     assert_empty console_errors
@@ -1103,7 +1120,7 @@ class CoordMapsTest < ApplicationSystemTestCase
     find(".map-tool[data-panel='#map-index']").click
     wait_for_points
 
-    find("#new-shape").click
+    open_new_shape
     assert_selector ".modal-wrapper.show #shape-form"
 
     select "Area or path", from: "shape_kind"
@@ -1146,7 +1163,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
   test "the shading slider says what it is set to" do
     visit coord_map_path(@map)
-    find("#new-shape").click
+    open_new_shape
 
     assert_selector "#shape_opacity_value", text: "— 20%"
 
@@ -1171,7 +1188,7 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "a polygon can be told to label its corners" do
     visit coord_map_path(@map)
     find(".map-tool[data-panel='#map-index']").click
-    find("#new-shape").click
+    open_new_shape
 
     select "Area or path", from: "shape_kind"
     assert_selector "#shape_show_coords"
@@ -1200,7 +1217,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
   test "a vector is written as a start and a direction" do
     visit coord_map_path(@map)
-    find("#new-shape").click
+    open_new_shape
 
     select "Vector or line", from: "shape_kind"
     # The form only asks for what this kind needs
@@ -1226,7 +1243,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
   test "a vector with no length runs off the edge of the map" do
     visit coord_map_path(@map)
-    find("#new-shape").click
+    open_new_shape
 
     select "Vector or line", from: "shape_kind"
     fill_in "shape_name", with: "Due north"
@@ -1252,7 +1269,7 @@ class CoordMapsTest < ApplicationSystemTestCase
 
   test "a bearing that cannot be read says so" do
     visit coord_map_path(@map)
-    find("#new-shape").click
+    open_new_shape
 
     select "Vector or line", from: "shape_kind"
     fill_in "shape_definition", with: "0 70 0 -> east"
@@ -1265,7 +1282,7 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "an area can be left open as a path instead" do
     visit coord_map_path(@map)
     find(".map-tool[data-panel='#map-index']").click
-    find("#new-shape").click
+    open_new_shape
 
     select "Area or path", from: "shape_kind"
     assert_selector ".shape-polygon-options:not(.hidden)"
@@ -1305,7 +1322,7 @@ class CoordMapsTest < ApplicationSystemTestCase
   test "a shape the server cannot read says why" do
     visit coord_map_path(@map)
 
-    find("#new-shape").click
+    open_new_shape
     select "Area or path", from: "shape_kind"
     fill_in "shape_definition", with: "0,0
 1,1"
@@ -1519,7 +1536,7 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_equal 0, page.evaluate_script("window.Entities.shown.length"), "nowhere to draw it yet"
 
     find(".map-tool[data-panel='#map-settings']").click
-    check "Test Deep — ×8"
+    find("#map-switch .switch-show[title*='Test Deep'][title*='×8']").click
     wait_until { page.evaluate_script("window.Entities.shown.length") == 1 }
 
     # Scaled the same way that map's own points are
@@ -1627,7 +1644,7 @@ class CoordMapsTest < ApplicationSystemTestCase
     assert_empty console_errors
   end
 
-  test "entities can be kept to heights near yours, and follow you up and down" do
+  test "the entity search can measure height from yours, and follows you up and down" do
     visit coord_map_path(@map)
     wait_for_points
     page.execute_script("window.Here.adopt({ x: 0, y: 64, z: 0, map: 'Test World' })")
@@ -1638,20 +1655,252 @@ class CoordMapsTest < ApplicationSystemTestCase
     ])
 
     find(".map-tool[data-panel='#map-entities']").click
-    fill_in "entity-below", with: "0"
-    fill_in "entity-above", with: "5"
+    # Their own height...
+    fill_in "entity-search", with: "y<30"
+    within("#entity-list") do
+      assert_selector ".point-name", text: "Deep"
+      assert_no_selector ".point-name", text: "Level"
+    end
+
+    # ...or how far they are above or below you, however deep or high...
+    fill_in "entity-search", with: "~y<10"
+    within("#entity-list") do
+      assert_selector ".point-name", text: "Level"
+      assert_selector ".point-name", text: "Over"
+      assert_no_selector ".point-name", text: "Deep"
+    end
+
+    # ...or, with a sign, on one side of you
+    fill_in "entity-search", with: "~y>=+0 ~y<5"
     within("#entity-list") do
       assert_selector ".point-name", text: "Level"
       assert_no_selector ".point-name", text: "Over"
       assert_no_selector ".point-name", text: "Deep"
     end
-    assert_text "2 out of reach (0 below to 5 above)"
+    assert_no_selector "#entity-height"
+    assert_no_selector "#entity-range"
 
     page.execute_script("window.Here.adopt({ x: 0, y: 68, z: 0, map: 'Test World' })")
     within("#entity-list") do
       assert_selector ".point-name", text: "Over"
       assert_no_selector ".point-name", text: "Level"
     end
+    assert_empty console_errors
+  end
+
+  test "two !! take what a search finds off the map, rather than fading it" do
+    visit coord_map_path(@map)
+    wait_for_points
+    page.execute_script("window.Here.adopt({ x: 0, y: 64, z: 0, map: 'Test World' })")
+    push_entities([
+      { uuid: "aaa", type: "zombie", x: 1, y: 64, z: 1 },
+      { uuid: "bbb", type: "skeleton", x: 2, y: 64, z: 2 },
+      { uuid: "ccc", type: "cow", x: 3, y: 64, z: 3 },
+    ])
+
+    find(".map-tool[data-panel='#map-entities']").click
+    fill_in "entity-search", with: "zombie, !!passive"
+    within("#entity-list") do
+      assert_selector ".point-name", text: "zombie"
+      assert_no_selector ".point-name", text: "skeleton"
+      assert_no_selector ".point-name", text: "cow"
+    end
+
+    hidden = page.evaluate_script(
+      "window.Entities.list.map((entity) => [entity.type, window.Entities.hidden(entity)])",
+    ).to_h
+    assert_equal({ "zombie" => false, "skeleton" => false, "cow" => true }, hidden)
+    assert_equal [false, true, true], faded_entities, "the skeleton is faded, not hidden"
+
+    # The points search hides the same way
+    find(".map-tool[data-panel='#map-index']").click
+    fill_in "point-search", with: "!!mine"
+    wait_until { page.evaluate_script("window.Point.shown.map((point) => point.name)") == ["Home"] }
+    assert_empty console_errors
+  end
+
+  test "reminders are set and cancelled from the map, and the game hears about each" do
+    world = @map.world
+    visit coord_map_path(@map)
+    wait_for_points
+
+    find(".map-tool[data-panel='#map-reminders']").click
+    within("#map-reminders") do
+      assert_text "No reminders waiting."
+
+      fill_in "reminder-search", with: "!zombie"
+      fill_in "reminder-message", with: "Never mind"
+      click_on "Remind me"
+      assert_text "what to look for"
+      # The browser logs the refusal itself, which is the answer working
+      console_errors
+
+      fill_in "reminder-search", with: "player:alchemiblu"
+      fill_in "reminder-message", with: "Run /allowall!"
+      click_on "Remind me"
+      assert_selector ".reminder-row", text: "Run /allowall!"
+      assert_selector ".reminder-row code", text: "player:alchemiblu"
+    end
+    assert_equal [["player:alchemiblu", "Run /allowall!"]], world.reminders.pluck(:search, :message)
+
+    # Said in game, the game takes it away, and the page hears
+    world.reminders.first.destroy!
+    HereChannel.broadcast_reminders(world)
+    within("#map-reminders") { assert_text "No reminders waiting." }
+
+    world.reminders.create!(search: "slime ~y<10", message: "Catch Slimes!")
+    HereChannel.broadcast_reminders(world)
+    within("#map-reminders") do
+      find(".reminder-row", text: "Catch Slimes!").find(".reminder-remove").click
+      assert_text "No reminders waiting."
+    end
+    assert_empty world.reminders.reload
+    assert_empty console_errors
+  end
+
+  test "a tracked point keeps its name and its distance from you, at the edge when off screen" do
+    visit coord_map_path(@map)
+    wait_for_points
+    page.execute_script("window.Here.adopt({ x: 100, y: 80, z: -200, map: 'Test World' })")
+    find(".map-tool[data-panel='#map-index']").click
+
+    find("#point-list .point-row", text: "Deep Mine").hover
+    find("#point-list .point-row", text: "Deep Mine").find("button[title^='Track']").click
+    assert_selector "#point-list .point-row.tracked", text: "Deep Mine"
+
+    mine = "window.Point.points.find((point) => point.name === 'Deep Mine')"
+    assert page.evaluate_script("#{mine}.tracked")
+    # 300 across and 400 along the ground is 500, and the mine is 68 below
+    assert_equal "500 blocks · 68 down", page.evaluate_script("#{mine}.distanceText()")
+    assert_includes page.evaluate_script("#{mine}.labelLines().map((line) => line.text)"),
+                    "500 blocks · 68 down"
+
+    # Off screen it is pinned to the edge, pointing the way
+    page.execute_script("window.map.setZoom(window.map.zoom * 50)")
+    assert page.evaluate_script("!!window.Point.edgeMarker(#{mine})")
+
+    # And it stays tracked across a reload, until it is turned off again
+    visit coord_map_path(@map)
+    wait_for_points
+    assert page.evaluate_script("#{mine}.tracked")
+    find(".map-tool[data-panel='#map-index']").click
+    find("#point-list .point-row", text: "Deep Mine").hover
+    find("#point-list .point-row", text: "Deep Mine").find("button[title='Stop tracking']").click
+    assert_no_selector "#point-list .point-row.tracked"
+
+    # The point's own form tracks it too, and says whether it is
+    find("#point-list .point-row", text: "Deep Mine").hover
+    find("#point-list .point-row", text: "Deep Mine").find("button[title='Edit']").click
+    within("#new_point.show") do
+      assert_no_checked_field "track_point"
+      check "track_point"
+      click_on "Save"
+    end
+    assert_selector "#point-list .point-row.tracked", text: "Deep Mine"
+    assert page.evaluate_script("#{mine}.tracked")
+    assert_equal 1, CoordPoint.where(name: "Deep Mine").count
+    assert_empty console_errors
+  end
+
+  test "the (i) beside either search opens how searching works" do
+    visit coord_map_path(@map)
+    wait_for_points
+    assert_no_selector "#search_help.show"
+
+    find(".map-tool[data-panel='#map-index']").click
+    find("#map-index .search-help").click
+    within("#search_help.show") do
+      assert_text "Searching"
+      assert_selector "code", text: "hostile<16"
+      find(".close").click
+    end
+    assert_no_selector "#search_help.show"
+
+    find(".map-tool[data-panel='#map-entities']").click
+    find("#map-entities .search-help").click
+    assert_selector "#search_help.show", text: "Watch this search"
+    assert_empty console_errors
+  end
+
+  test "where labels crowd, the one kept is the tracked, then the found, the nearest, the highest" do
+    # Three blocks apart, so at this zoom their names all land on each other
+    @map.coord_points.create!(x: 5000, y: 200, z: 0, name: "Peak")
+    @map.coord_points.create!(x: 5000, y: 40,  z: 3, name: "Middle")
+    @map.coord_points.create!(x: 5000, y: 5,   z: 6, name: "Low")
+    visit coord_map_path(@map)
+    wait_for_points(5)
+    page.execute_script(
+      <<~JS,
+        window.map.constructor.recenter(5000, 3, 1);
+        window.labelled = new Set();
+        const drawLabel = window.Point.prototype.drawLabel;
+        window.Point.prototype.drawLabel = function (alpha) {
+          window.labelled.add(this.name);
+          return drawLabel.call(this, alpha);
+        };
+      JS
+    )
+    labelled = -> {
+      page.execute_script("window.labelled.clear()")
+      sleep 0.2
+      page.evaluate_script("[...window.labelled]") & ["Peak", "Middle", "Low"]
+    }
+    keeps_name = ->(name) {
+      seen = nil
+      wait_until { (seen = labelled.()) == [name] }
+      assert_equal [name], seen
+    }
+
+    # With nowhere to measure from, the highest
+    keeps_name.("Peak")
+
+    # Then the nearest to you
+    page.execute_script("window.Here.adopt({ x: 5000, y: 64, z: 1000, map: 'Test World' })")
+    keeps_name.("Low")
+
+    # Then whatever the search found, however far
+    find(".map-tool[data-panel='#map-index']").click
+    fill_in "point-search", with: "middle"
+    keeps_name.("Middle")
+
+    # And a tracked point over everything
+    fill_in "point-search", with: ""
+    find("#point-list .point-row", text: "Peak").hover
+    find("#point-list .point-row", text: "Peak").find("button[title^='Track']").click
+    fill_in "point-search", with: "middle"
+    keeps_name.("Peak")
+    assert_empty console_errors
+  end
+
+  test "a watched search raises an alert for each newcomer it finds" do
+    EntityChannel::ALERTED.clear
+    visit coord_map_path(@map)
+    wait_for_points
+    find(".map-tool[data-panel='#map-entities']").click
+    push_entities([{ uuid: "aaa", type: "zombie", x: 1, z: 1 }])
+
+    assert find("#entity-watch-add").disabled?, "nothing typed, nothing to watch"
+    fill_in "entity-search", with: "piglin brute"
+    click_button "Watch this search"
+    within("#entity-watches") { assert_text "piglin brute" }
+    assert find("#entity-watch-add").disabled?, "already watched"
+    assert_no_selector ".toast-alert"
+
+    push_entities([
+      { uuid: "aaa", type: "zombie", x: 1, z: 1 },
+      { uuid: "bbb", type: "piglin_brute", x: 5, y: 40, z: 5 },
+    ])
+    assert_selector ".toast-alert", text: "piglin_brute spotted"
+    assert_selector "body.alerting"
+
+    # Still there in the next list is not news
+    page.execute_script("document.querySelectorAll('.toast-alert').forEach((toast) => toast.remove())")
+    push_entities([{ uuid: "bbb", type: "piglin_brute", x: 6, y: 40, z: 5 }])
+    sleep 0.5
+    assert_no_selector ".toast-alert"
+
+    within("#entity-watches") { find("button[title='Stop watching']").click }
+    assert_no_text "🔔 piglin brute"
     assert_empty console_errors
   end
 
@@ -1691,6 +1940,18 @@ class CoordMapsTest < ApplicationSystemTestCase
     within("#map-entities") do
       assert_selector ".point-name", text: "Steve"
       assert_selector ".point-name", text: "villager"
+    end
+
+    # A "!" leaves out what it finds, alone or beside things looked for
+    fill_in "entity-search", with: "!librarian"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "Steve"
+      assert_no_selector ".point-name", text: "villager"
+    end
+    fill_in "entity-search", with: "player, librarian, !steve"
+    within("#map-entities") do
+      assert_selector ".point-name", text: "villager"
+      assert_no_selector ".point-name", text: "Steve"
     end
 
     fill_in "entity-search", with: "enderman"

@@ -8,16 +8,17 @@ import Overlay from "pages/coord_maps/overlay";
 import Here from "pages/coord_maps/here";
 import Entities from "pages/coord_maps/entities";
 import Hidden from "pages/coord_maps/hidden";
+import Tracked from "pages/coord_maps/tracked";
+import Alerts from "pages/coord_maps/alerts";
+import Reminders from "pages/coord_maps/reminders";
 import Toast from "components/toast";
 import fetchJson from "components/fetchJson";
 import describeAge from "pages/coord_maps/age";
-import searchable from "pages/coord_maps/searchable";
 import shapeIcon from "pages/coord_maps/shape_icon";
 import { openShape } from "pages/coord_maps/shape_form";
 import { destroyPoint, destroyShape, copyPoint, jumpToPoint } from "pages/coord_maps/actions";
 import { showMap, onShowMap } from "pages/coord_maps/world_maps";
 
-let query = "";
 let lastScale = "";
 let map = null;
 
@@ -39,6 +40,7 @@ export function initPanels(instance) {
     renderPoints();
     renderShapes();
   });
+  Tracked.onChange(renderPoints);
   Filter.onChange(() => {
     renderTags();
     renderPoints();
@@ -48,6 +50,7 @@ export function initPanels(instance) {
     applyChrome();
     renderPoints();
     renderEntities();
+    renderWatches();
     showEntityPanel();
   });
   History.onChange(renderHistory);
@@ -55,12 +58,14 @@ export function initPanels(instance) {
   syncSettingsInputs();
   applyChrome();
   showEntityPanel();
+  renderWatches();
   renderHiddenCount();
   renderHistory();
   renderShapes();
   bindOverlay();
   bindHere();
   bindEntities();
+  bindReminders();
   bindZoomLevel();
 }
 
@@ -78,7 +83,11 @@ export function togglePanel(selector) {
     button.classList.toggle("active", showing && button.dataset.panel === selector);
   });
 
-  const search = { "#map-index": "#point-search", "#map-entities": "#entity-search" }[selector];
+  const search = {
+    "#map-index":     "#point-search",
+    "#map-entities":  "#entity-search",
+    "#map-reminders": "#reminder-search",
+  }[selector];
   if (showing && search) {
     document.querySelector(search).focus();
   }
@@ -205,7 +214,7 @@ function bindToolbar(map) {
 function bindSearch() {
   const input = document.querySelector("#point-search");
   input.addEventListener("input", () => {
-    query = searchable(input.value).trim();
+    Filter.search(input.value);
     renderPoints();
     renderShapes();
   });
@@ -431,25 +440,19 @@ function bindEntities() {
   const search = document.querySelector("#entity-search");
   // The search lives with the entities rather than here: the list is not the
   // only thing that answers to it, since the map fades whatever it leaves out
-  search.addEventListener("input", () => Entities.look(search.value));
-
-  const range = document.querySelector("#entity-range");
-  range.addEventListener("input", () => {
-    const value = Number(range.value);
-    Settings.set("entityRange", value > 0 ? value : null);
+  search.addEventListener("input", () => {
+    Entities.look(search.value);
+    renderWatches();
   });
 
-  // Blank is no limit; zero is a limit of nothing on that side
-  [["#entity-below", "entityBelow"], ["#entity-above", "entityAbove"]].forEach(([selector, key]) => {
-    const input = document.querySelector(selector);
-    input.addEventListener("input", () => {
-      const value = input.value.trim() === "" ? null : Number(input.value);
-      Settings.set(key, value !== null && value >= 0 ? value : null);
-    });
+  document.querySelector("#entity-watch-add").addEventListener("click", () => {
+    Alerts.prepare();
+    Entities.watchFor(search.value);
   });
 
-  // Moving changes what is in reach, even with no new list to say so
-  Here.onChange(() => (Entities.limited || Entities.lookingByDistance) && renderEntities());
+  // Moving changes what a search measured from you finds, even with no new
+  // list to say so
+  Here.onChange(() => Entities.lookingFromYou && renderEntities());
 
   Entities.onChange(renderEntities);
   bindEntityKinds();
@@ -504,9 +507,8 @@ function showEntityPanel() {
   }
 
   button.classList.toggle("off", !Entities.listening);
-  // Heights only mean something on a map that has them
-  document.querySelector("#entity-height").classList.toggle("hidden", !Map.instance?.hasElevation);
   document.querySelector("#entity-search").classList.toggle("hidden", !Entities.listening);
+  document.querySelector("#entity-watch").classList.toggle("hidden", !Entities.listening);
 }
 
 function renderEntities() {
@@ -557,38 +559,116 @@ function renderEntityNote() {
   }
 
   const count = Entities.shown.length;
-  const far = Entities.outOfRange;
-  const missing = Entities.list.filter((entity) => Entities.streamed(entity)).length - count - far;
+  const missing = Entities.list.filter((entity) => Entities.streamed(entity)).length - count;
   const elsewhere = missing > 0 ? `, ${missing} on maps not shown here` : "";
-  const reach = !Entities.limited
-    ? ""
-    : Here.known
-      ? `, ${far} out of reach (${describeReach()})`
-      : ", with no position to measure the distance from";
   // Still listed when they are turned off - the switch is about the map, and
   // a list you cannot see is no way to find out what is out there
   const hidden = Entities.shown.filter((entity) => !Entities.drawn(entity)).length;
   const drawn = hidden === 0 ? "" : `, ${hidden} hidden on the map`;
 
-  note.textContent = `${count} being streamed${reach}${elsewhere}, ${describeAge(Entities.age)}${drawn}.`;
+  note.textContent = `${count} being streamed${elsewhere}, ${describeAge(Entities.age)}${drawn}.`;
 }
 
-// The limits in force, as short as they still read: "32 blocks across, 8
-// below to 4 above"
-function describeReach() {
-  const { below, above } = Entities.height;
-  const height = (
-    below !== null && above !== null
-      ? `${below} below to ${above} above`
-      : below !== null
-        ? `${below} below`
-        : above !== null
-          ? `${above} above`
-          : null
-  );
-  return [Entities.range ? `${Entities.range} blocks across` : null, height]
-    .filter(Boolean)
-    .join(", ");
+// Set here or in game, and taken away by the game once said. The list is
+// whatever the world last said it was, so it is redrawn from that and never
+// changed here ahead of the world agreeing.
+function bindReminders() {
+  const form = document.querySelector("#reminder-form");
+  const search = document.querySelector("#reminder-search");
+  const message = document.querySelector("#reminder-message");
+  const error = document.querySelector("#reminder-error");
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    error.textContent = "";
+
+    Reminders.add(search.value, message.value)
+      .then(() => {
+        search.value = "";
+        message.value = "";
+        Toast.info("The game will say it the next time that search finds something");
+      })
+      .catch((failure) => (error.textContent = failure.message));
+  });
+
+  document.querySelector("#reminder-use-search").addEventListener("click", () => {
+    search.value = document.querySelector("#entity-search").value.trim();
+    (search.value ? message : search).focus();
+  });
+
+  Reminders.onChange(renderReminders);
+  renderReminders();
+}
+
+function renderReminders() {
+  const host = document.querySelector("#reminder-list");
+  host.innerHTML = "";
+
+  if (Reminders.list.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "point-empty";
+    empty.textContent = "No reminders waiting.";
+    host.appendChild(empty);
+    return;
+  }
+
+  Reminders.list.forEach((reminder) => {
+    const row = document.createElement("div");
+    row.className = "reminder-row";
+
+    const said = document.createElement("div");
+    said.className = "reminder-message";
+    said.textContent = `\u{1F514} ${reminder.message}`;
+
+    const when = document.createElement("div");
+    when.className = "reminder-search";
+    when.append("when ");
+    const code = document.createElement("code");
+    code.textContent = reminder.search;
+    when.appendChild(code);
+
+    const text = document.createElement("div");
+    text.className = "reminder-text";
+    text.append(said, when);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "reminder-remove";
+    remove.textContent = "\u00d7";
+    remove.title = "Cancel this reminder";
+    remove.setAttribute("aria-label", `Cancel "${reminder.message}"`);
+    remove.addEventListener("click", () =>
+      Reminders.remove(reminder.id).catch((failure) =>
+        Toast.error(`Could not cancel it. ${failure.message}`)));
+
+    row.append(text, remove);
+    host.appendChild(row);
+  });
+}
+
+// The searches being watched, each with a way to stop, and the button to
+// watch the one typed in - unless it is blank or already watched
+function renderWatches() {
+  const host = document.querySelector("#entity-watches");
+  host.innerHTML = "";
+
+  Entities.watches.forEach((watch) => {
+    const chip = document.createElement("span");
+    chip.className = "entity-watch-chip";
+    chip.append(`\u{1F514} ${watch}`);
+
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.textContent = "\u00d7";
+    stop.title = "Stop watching";
+    stop.addEventListener("click", () => Entities.unwatch(watch));
+    chip.appendChild(stop);
+
+    host.appendChild(chip);
+  });
+
+  const typed = document.querySelector("#entity-search").value.trim();
+  document.querySelector("#entity-watch-add").disabled = !typed || Entities.watches.includes(typed);
 }
 
 function entityRow(entity) {
@@ -745,13 +825,6 @@ function syncSettingsInputs() {
   set("#setting-coords", "checked", values.coords);
   set("#setting-edges", "checked", values.edgeMarkers);
   set("#setting-compass", "checked", values.compass);
-  // Not while they are being typed into, which would fight the cursor
-  [["#entity-range", values.entityRange], ["#entity-below", values.entityBelow],
-    ["#entity-above", values.entityAbove]].forEach(([selector, value]) => {
-    if (document.activeElement !== document.querySelector(selector)) {
-      set(selector, "value", value ?? "");
-    }
-  });
   set("#setting-follow-dimension", "checked", values.followDimension);
   set("#setting-follow-here", "checked", values.followHere);
   set("#setting-follow-here-pan", "checked", values.followHerePan);
@@ -819,12 +892,12 @@ function renderPoints() {
   }
   host.innerHTML = "";
 
-  const matches = orderedPoints().filter(matchesQuery);
+  const matches = orderedPoints().filter((point) => Filter.found(point));
 
   if (matches.length === 0) {
     const empty = document.createElement("p");
     empty.className = "point-empty";
-    empty.textContent = query ? "Nothing matches that." : "No points yet.";
+    empty.textContent = Filter.searching ? "Nothing matches that." : "No points yet.";
     host.appendChild(empty);
     return;
   }
@@ -836,16 +909,14 @@ function renderShapes() {
   const host = document.querySelector("#shape-list");
   host.innerHTML = "";
 
-  const matches = Shape.shapes.filter(
-    (shape) =>
-      !query ||
-      searchable(`${shape.name} ${shape.notes} ${shape.summary()}`).includes(query),
+  const matches = Shape.shapes.filter((shape) =>
+    Filter.answers(`${shape.name} ${shape.notes} ${shape.summary()}`),
   );
 
   if (matches.length === 0) {
     const empty = document.createElement("p");
     empty.className = "point-empty";
-    empty.textContent = query ? "No shapes match that." : "No shapes yet.";
+    empty.textContent = Filter.searching ? "No shapes match that." : "No shapes yet.";
     return host.appendChild(empty);
   }
 
@@ -944,18 +1015,11 @@ function renderOrderNote() {
     : "No start point set, so counting outward from whatever is nearest 0, 0.";
 }
 
-function matchesQuery(point) {
-  if (!query) {
-    return true;
-  }
-  return searchable([point.name, point.tags.join(" "), point.notes, point.copyText()].join(" "))
-    .includes(query);
-}
-
 function pointRow(point) {
   const hidden = Hidden.point(point.id);
+  const tracked = Tracked.point(point.id);
   const row = document.createElement("div");
-  row.className = `point-row${Filter.faded(point) ? " dimmed" : ""}${hidden ? " off" : ""}`;
+  row.className = `point-row${Filter.faded(point) ? " dimmed" : ""}${hidden ? " off" : ""}${tracked ? " tracked" : ""}`;
 
   row.appendChild(shapeIcon(point));
 
@@ -974,6 +1038,13 @@ function pointRow(point) {
     home.textContent = "⌂";
     home.title = "the list starts here";
     name.prepend(home);
+  }
+  if (tracked) {
+    const mark = document.createElement("span");
+    mark.className = "tracked-marker";
+    mark.textContent = "◎";
+    mark.title = "tracked";
+    name.prepend(mark);
   }
   label.appendChild(name);
 
@@ -995,6 +1066,7 @@ function pointRow(point) {
   row.appendChild(
     rowActions([
       [eyeIcon(hidden), hidden ? "Show on the map" : "Hide from the map", () => Hidden.togglePoint(point.id)],
+      ["◎", tracked ? "Stop tracking" : "Track: always show its name and how far away it is", () => Tracked.togglePoint(point.id)],
       ["✎", "Edit", () => Point.edit(point)],
       ["⧉", "Copy coordinates", () => copyPoint(point)],
       ["✕", "Delete", () => destroyPoint(point.id)],

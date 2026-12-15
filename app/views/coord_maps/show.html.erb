@@ -27,8 +27,8 @@
   <div class="map-toolbar">
     <span class="map-switch hidden" id="map-switch"></span>
     <button type="button" class="map-tool" data-panel="#map-index" title="Points and shapes (i)">Points</button>
-    <button type="button" class="map-tool" id="new-shape" title="Draw an area, circle or line">Shape</button>
     <button type="button" class="map-tool" data-panel="#map-entities" title="Whatever is being streamed (e)">Entities</button>
+    <button type="button" class="map-tool" data-panel="#map-reminders" title="Said in game when a search finds something (r)">Reminders</button>
     <button type="button" class="map-tool" data-panel="#map-settings" title="Settings (s)">Settings</button>
     <button type="button" class="map-tool" data-panel="#map-legend" title="Controls (?)">?</button>
     <button type="button" class="map-tool" id="measure-tool" title="Measure distance (m)">Measure</button>
@@ -49,11 +49,15 @@
     <header>
       <h3>Points</h3>
       <span class="header-actions">
+        <button type="button" class="map-tool panel-action" id="new-shape" title="Draw an area, circle or line">+ New Shape</button>
         <button type="button" class="link-btn" id="show-hidden">show all</button>
         <button type="button" class="panel-close" data-close-panel>&times;</button>
       </span>
     </header>
-    <input type="search" id="point-search" class="form-control" placeholder="Search by name, tag or coordinate">
+    <div class="search-row">
+      <input type="search" id="point-search" class="form-control" placeholder="Search by name, tag or coordinate">
+      <button type="button" class="search-help" data-modal="#search_help" title="How searching works" aria-label="How searching works">i</button>
+    </div>
 
     <div class="list-order">
       <label for="point-order">Order</label>
@@ -99,22 +103,50 @@
         <% end %>
       </tbody>
     </table>
-    <div class="entity-range">
-      <label for="entity-range">Only within</label>
-      <input type="number" id="entity-range" class="form-control" min="1" step="1" placeholder="any">
-      <span>blocks of you</span>
-    </div>
-    <div class="entity-range" id="entity-height">
-      <label for="entity-below">From</label>
-      <input type="number" id="entity-below" class="form-control" min="0" step="1" placeholder="any" title="Blocks below you; 0 for nothing below">
-      <span>below to</span>
-      <input type="number" id="entity-above" class="form-control" min="0" step="1" placeholder="any" title="Blocks above you; 0 for nothing above">
-      <label for="entity-above">above you</label>
-    </div>
 
-    <input type="search" id="entity-search" class="form-control" placeholder="Name, type or job &mdash; hostile&lt;10, slime">
+    <div class="search-row">
+      <input type="search" id="entity-search" class="form-control" placeholder="Name, type or job &mdash; hostile&lt;10, y&lt;30, ~y&lt;5, !zombie">
+      <button type="button" class="search-help" data-modal="#search_help" title="How searching works" aria-label="How searching works">i</button>
+    </div>
+    <div class="entity-watch" id="entity-watch">
+      <button type="button" class="map-tool" id="entity-watch-add" title="Be told the moment this search finds something new: in the game, and here">&#128276; Watch this search</button>
+      <div class="entity-watches" id="entity-watches"></div>
+    </div>
     <p class="field-hint" id="entity-note"></p>
     <div class="point-list" id="entity-list"></div>
+  </aside>
+
+  <aside class="map-panel" id="map-reminders">
+    <header>
+      <h3>Reminders</h3>
+      <button type="button" class="panel-close" data-close-panel>&times;</button>
+    </header>
+
+    <p class="field-hint">
+      Said once in game, in chat with a bell, the next time its search finds something in this
+      world. Then it's gone.
+    </p>
+
+    <form class="reminder-form" id="reminder-form" autocomplete="off">
+      <div class="field">
+        <label for="reminder-search">When</label>
+        <div class="search-row">
+          <input type="text" id="reminder-search" class="form-control" placeholder="player:alchemiblu or slime ~y&lt;10" maxlength="<%= Reminder::MAX_SEARCH %>">
+          <button type="button" class="search-help" data-modal="#search_help" title="How searching works" aria-label="How searching works">i</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="reminder-message">Say</label>
+        <input type="text" id="reminder-message" class="form-control" placeholder="Run /allowall!" maxlength="<%= Reminder::MAX_MESSAGE %>">
+      </div>
+      <div class="reminder-actions">
+        <button type="submit" class="btn inline-btn" id="reminder-add">&#128276; Remind me</button>
+        <button type="button" class="link-btn" id="reminder-use-search">use the entity search</button>
+      </div>
+      <p class="field-hint error-hint" id="reminder-error"></p>
+    </form>
+
+    <div class="reminder-list" id="reminder-list"></div>
   </aside>
 
   <aside class="map-panel" id="map-settings">
@@ -219,6 +251,7 @@
       <dt>m</dt><dd>Measure distance between two spots</dd>
       <dt>c</dt><dd>Copy the hovered point's coordinates</dd>
       <dt>e</dt><dd>Whatever is being streamed</dd>
+      <dt>r</dt><dd>Reminders</dd>
       <dt>i / s / ?</dt><dd>Points, settings, this panel</dd>
       <dt>ctrl + z</dt><dd>Undo</dd>
       <dt>ctrl + shift + z</dt><dd>Redo</dd>
@@ -273,7 +306,7 @@
 
       <div class="field field-icon">
         <%= label_tag :icon %>
-        <%= text_field_tag :icon, nil, class: "form-control", placeholder: "🪦" %>
+        <%= text_field_tag :icon, nil, class: "form-control" %>
       </div>
 
       <div class="field">
@@ -306,6 +339,8 @@
     </div>
 
     <label class="check"><%= check_box_tag :pinned %> Always draw on top</label>
+    <%# No name, so it stays in this browser: tracking is yours, not the point's %>
+    <label class="check"><input type="checkbox" id="track_point"> Track: always show its name and how far away it is</label>
     <label class="check"><%= check_box_tag :home %> Set as Home</label>
 
     <div class="point-meta">
@@ -454,4 +489,85 @@ z &lt; 500</pre>
       <button type="submit" class="btn">Save shape</button>
     </div>
   </form>
+<% end %>
+
+<%= render_modal :search_help do %>
+  <div class="search-guide">
+    <h3>Searching</h3>
+    <p>
+      Capitals don&rsquo;t matter, and a space and an underscore are the same, so
+      <code>zombie villager</code> finds <code>zombie_villager</code>. Part of a word is enough.
+      Whatever a search doesn&rsquo;t find is faded on the map, not taken off it, unless a
+      <code>!!</code> part takes it off.
+    </p>
+
+    <h4>Both searches</h4>
+    <table>
+      <tr><td><code>farm</code></td><td>anything with &ldquo;farm&rdquo; in it</td></tr>
+      <tr><td><code>farm, portal</code></td><td>a comma means <em>or</em>: farms and portals</td></tr>
+      <tr><td><code>!nether</code></td><td>a <code>!</code> leaves out what it finds: everything but the nether ones</td></tr>
+      <tr><td><code>farm, !sheep</code></td><td>every farm except the sheep farm</td></tr>
+      <tr><td><code>!!sheep</code></td><td>two take it off the map altogether, rather than fading it</td></tr>
+      <tr><td><code>farm, !!sheep</code></td><td>farms stand out, the rest are faded, and the sheep farm is gone</td></tr>
+    </table>
+
+    <h4>Points</h4>
+    <p>Looks through each point&rsquo;s name, tags, notes and coordinates.</p>
+    <table>
+      <tr><td><code>base</code></td><td>named or tagged base, or with it in the notes</td></tr>
+      <tr><td><code>-120</code></td><td>anything with -120 in its coordinates</td></tr>
+      <tr><td><code>fortress, bastion, !?</code></td><td>both kinds of structure, leaving out the unsure ones</td></tr>
+    </table>
+
+    <h4>Entities</h4>
+    <p>
+      Looks through each one&rsquo;s name, type, job, details and coordinates, and the words
+      for what it is:
+    </p>
+    <p class="search-words">
+      <% %w[mob player item other hostile neutral passive undead arthropod aquatic flying illager raider nether end boss golem tameable mount trader tamed baby named].each do |word| %>
+        <code><%= word %></code>
+      <% end %>
+    </p>
+
+    <p>Any part can also measure, with <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code> or <code>=</code>:</p>
+    <table>
+      <tr><td><code>&lt;10</code></td><td>closer to you than 10 blocks, across the ground</td></tr>
+      <tr><td><code>y&lt;30</code></td><td>below Y 30</td></tr>
+      <tr><td><code>~y&lt;10</code></td><td>within 10 blocks above or below you, the way the game&rsquo;s <code>~</code> means &ldquo;from where you are&rdquo;</td></tr>
+      <tr><td><code>~y&gt;+0</code></td><td>above you: a <code>+</code> or <code>-</code> on the number picks a side</td></tr>
+      <tr><td><code>~y&lt;-20</code></td><td>more than 20 blocks below you</td></tr>
+      <tr><td><code>~y=0</code></td><td>on your level</td></tr>
+    </table>
+    <p>
+      <code>player:alchemiblu</code> is that player. On the map it finds them when they&rsquo;re
+      close enough to be streamed; in a reminder, whenever they&rsquo;re on, anywhere.
+    </p>
+    <p>
+      Put a space before a <code>y</code>. Several measurements in one part must all hold.
+      Measuring needs to know where you are, so it finds nothing until the game is sending your position.
+    </p>
+
+    <h4>Examples</h4>
+    <table>
+      <tr><td><code>piglin brute</code></td><td>every piglin brute</td></tr>
+      <tr><td><code>hostile&lt;16</code></td><td>hostile mobs within 16 blocks</td></tr>
+      <tr><td><code>item y&lt;0</code></td><td>dropped items below Y 0</td></tr>
+      <tr><td><code>villager, !nitwit</code></td><td>villagers, but not the nitwits</td></tr>
+      <tr><td><code>hostile, !zombi, !creeper</code></td><td>hostile mobs except zombies of every kind and creepers</td></tr>
+      <tr><td><code>hostile &lt;24 ~y&lt;=3</code></td><td>hostile mobs close by, within three blocks of your level</td></tr>
+      <tr><td><code>piglin_brute, hoglin&lt;64</code></td><td>every brute, and hoglins within 64 blocks</td></tr>
+      <tr><td><code>baby, !villager &lt;32</code></td><td>babies, except villagers within 32 blocks</td></tr>
+      <tr><td><code>zombie, !!passive, !!neutral</code></td><td>zombies stand out, other hostile mobs stay faded, and the passive and neutral ones are hidden</td></tr>
+    </table>
+
+    <p>
+      &#128276; <strong>Watch this search</strong> under the entity search alerts you the moment it
+      finds something new: in the game, and on the map. Each watch alerts at most once a minute.
+    </p>
+    <p>
+      <strong>Reminders</strong> take the same searches, and say something once in game the next
+      time theirs finds anything. The game does the looking, so they work with the map closed.
+    </p>
+  </div>
 <% end %>

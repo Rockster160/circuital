@@ -30,6 +30,7 @@ function sync() {
     // Every push goes back out to everyone watching, the sender included,
     // which is how whatever sent it knows it landed.
     Entities.connect((list) => subscription.perform("push", list));
+    Entities.connectAlerts((alert) => subscription.perform("alert", alert));
     return;
   }
 
@@ -37,6 +38,7 @@ function sync() {
     subscription.unsubscribe();
     subscription = null;
     Entities.connect(null);
+    Entities.connectAlerts(null);
     Entities.reset();
   }
 }

@@ -28,6 +28,13 @@ class HereChannelTest < ActionCable::Channel::TestCase
     assert_equal({ "mob" => true, "item" => true, "other" => false }, transmissions.last["streaming"])
   end
 
+  test "subscribing also says what to remind about" do
+    @world.reminders.create!(search: "player:alchemiblu", message: "Run /allowall!")
+    subscribe_to_world
+
+    assert_equal ["Run /allowall!"], transmissions.last["reminders"].map { |reminder| reminder["message"] }
+  end
+
   test "a pushed position is stored and broadcast back so the sender knows" do
     subscribe_to_world
 

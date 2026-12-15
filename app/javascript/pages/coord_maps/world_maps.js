@@ -5,6 +5,7 @@ import Here from "pages/coord_maps/here";
 import Settings from "pages/coord_maps/settings";
 import Filter from "pages/coord_maps/filter";
 import Hidden from "pages/coord_maps/hidden";
+import Tracked from "pages/coord_maps/tracked";
 import History from "pages/coord_maps/history";
 import Overlay, { sameMap } from "pages/coord_maps/overlay";
 import { watchMap } from "channels/pages/map_channel";
@@ -46,6 +47,7 @@ export function showMap(target, { centreOnHere = false } = {}) {
   History.clear();
   Filter.restore();
   Hidden.restore();
+  Tracked.restore();
   Overlay.restore();
 
   // Leaving a map that had this one laid over it, the two change places - the

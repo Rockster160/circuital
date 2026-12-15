@@ -35,9 +35,6 @@ const DEFAULTS = {
   showMobs: true,
   showItems: true,
   showOther: true,
-  entityRange: null,
-  entityBelow: null,
-  entityAbove: null,
   gridLabels: true,
   gridStep: "decimal",
   pointOrder: "name",
@@ -52,12 +49,15 @@ const DEFAULTS = {
   view: null,
   tags: [],
   hidden: { points: [], shapes: [] },
+  tracked: [],
+  // Entity searches to be told about the moment something turns up for one
+  watches: [],
 };
 
 // What belongs to one map's own ground: where it was left, which of its points
 // are taken off, and what is laid over it. Everything else is how you like to
 // look at a map, which stays as it is going between a world's maps.
-const PER_MAP = ["overlays", "overlaysChosen", "view", "hidden"];
+const PER_MAP = ["overlays", "overlaysChosen", "view", "hidden", "tracked"];
 
 const perMap = (key) => PER_MAP.includes(key);
 

@@ -20,6 +20,15 @@ class EntityChannel < ApplicationCable::Channel
     ActionCable.server.broadcast(stream_name(world.friendly_url), payload)
   end
 
+  # Alerts already passed on, by world, watch and entity. Every page watching
+  # the same thing spots it in the same list and says so, and one coming and
+  # going at the edge of a search would say so on every list; the first one in
+  # a while is the only one that is news.
+  ALERTED = ActiveSupport::Cache::MemoryStore.new(expires_in: 10.minutes)
+
+  # However much a watch finds, it says so at most this often
+  ALERT_EVERY = 1.minute
+
   def subscribed
     stream_from EntityChannel.stream_name(params[:world])
 
@@ -41,6 +50,22 @@ class EntityChannel < ApplicationCable::Channel
     return transmit({ error: complaint.call(stream) }) if complaint
 
     EntityChannel.broadcast(stream.world, stream.payload)
+  end
+
+  # Something a page was watching for has turned up. It goes out on the
+  # position's channel rather than this one, since that is the one the game
+  # is always listening to.
+  def alert(data)
+    alert = data.slice("watch", "uuid", "title", "detail")
+    return unless alert.values_at("watch", "uuid", "title").all?(&:present?)
+
+    watch = [params[:world], alert["watch"]].join("|")
+    entity = [watch, alert["uuid"]].join("|")
+    return if ALERTED.exist?(entity)
+    return unless ALERTED.write(watch, true, unless_exist: true, expires_in: ALERT_EVERY)
+
+    ALERTED.write(entity, true)
+    HereChannel.broadcast_alert(params[:world], alert)
   end
 
   private

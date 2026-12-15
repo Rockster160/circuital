@@ -9,6 +9,7 @@ import Labels from "pages/coord_maps/labels";
 import Here from "pages/coord_maps/here";
 import Entities from "pages/coord_maps/entities";
 import Hidden from "pages/coord_maps/hidden";
+import Tracked from "pages/coord_maps/tracked";
 import Map from "pages/coord_maps/map";
 import History from "pages/coord_maps/history";
 import Settings from "pages/coord_maps/settings";
@@ -46,6 +47,7 @@ fullCanvasTick("coord-map", {
     initColorClipboard();
     Filter.restore();
     Hidden.restore();
+    Tracked.restore();
     Entities.watch();
     followDimension();
 
@@ -242,6 +244,7 @@ Keyboard.on(
   "e",
   () => !typing() && !Modal.shown() && togglePanel("#map-entities"),
 );
+Keyboard.on("r", () => !typing() && !Modal.shown() && togglePanel("#map-reminders"));
 Keyboard.on("s", () => !typing() && !Modal.shown() && togglePanel("#map-settings"));
 Keyboard.on(["Shift+?", "h"], () => !typing() && !Modal.shown() && togglePanel("#map-legend"));
 Keyboard.on("m", () => !typing() && !Modal.shown() && toggleMeasure(map));
@@ -274,6 +277,10 @@ form.addEventListener("submit", (evt) => {
   // An unchecked box sends nothing at all, which would look like "unchanged"
   formJson.pinned = document.querySelector("input#pinned").checked;
   formJson.home = document.querySelector("input#home").checked;
+  const track = document.querySelector("input#track_point").checked;
+  if (formJson.id) {
+    Tracked.setPoint(formJson.id, track);
+  }
 
   // Two identical submits back to back are a double fire, not two points.
   // Dragging out a new point does submit twice in quick succession, but with
@@ -305,6 +312,11 @@ form.addEventListener("submit", (evt) => {
     body: { ...formJson, map: owner || map.key, merge: false },
   })
     .then((data) => {
+      // A new point can only be tracked once it has an id to be tracked by
+      if (track && data?.id) {
+        Tracked.setPoint(data.id, true);
+      }
+
       // Undo for a new point waits to hear it broadcast on this map's channel,
       // which one on an overlaid map never is - the response has its id instead
       if (owner && !existing && data?.id) {

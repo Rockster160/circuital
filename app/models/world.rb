@@ -53,6 +53,7 @@ class World < ApplicationRecord
   }.freeze
 
   has_many :coord_maps, dependent: :nullify
+  has_many :reminders, dependent: :destroy
 
   belongs_to :here_map, class_name: "CoordMap", optional: true
 

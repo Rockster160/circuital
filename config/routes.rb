@@ -17,6 +17,7 @@ Rails.application.routes.draw do
     resource :streaming, only: [:show, :update], controller: :streaming
     resources :coord_points
     resources :coord_shapes
+    resources :reminders, only: [:index, :create, :destroy]
   end
 
   resources :lists do
